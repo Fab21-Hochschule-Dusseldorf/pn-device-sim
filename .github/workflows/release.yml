@@ -1,0 +1,31 @@
+# Builds the installers (packaging/build.sh): on a tag vX.Y.Z into a release of that version, run
+# by hand into the run's artifacts (with the version build.sh names).
+name: release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  installers:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: brew install makensis
+      - run: go test ./...
+      - run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then export VERSION=${GITHUB_REF_NAME#v}; fi
+          packaging/build.sh
+      - if: github.ref_type == 'tag'
+        run: gh release create "$GITHUB_REF_NAME" dist/*.pkg dist/*.exe --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@v7
+        with:
+          name: installers
+          path: dist/*

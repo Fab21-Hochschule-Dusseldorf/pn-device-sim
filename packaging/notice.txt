@@ -1,0 +1,20 @@
+pn-device-sim: NOT A PROFINET DEVICE. FOR HIGHER EDUCATION AND TEACHING ONLY.
+
+pn-device-sim is a teaching and laboratory tool of a university. It simulates remote I/O
+stations from their GSDML files so that a PLC can be commissioned and tested without the I/O.
+
+- It is not a PROFINET device and not a product. It is not certified by PROFIBUS & PROFINET
+  International (PI), and it is not meant for production systems or production networks.
+- A simulated station identifies itself on the network with the vendor ID and device ID of the
+  GSDML file it is built from, so to a PLC it looks like that manufacturer's device. Run it only
+  in closed laboratory networks.
+- It ships no GSDML files: they are their manufacturers' works. Use them as their terms allow.
+- On Windows, real networks need a packet capture driver that provides wpcap.dll. It is not part
+  of pn-device-sim; observe its license.
+
+PROFINET is a registered trademark of PROFIBUS Nutzerorganisation e.V. (PNO). pn-device-sim is
+not affiliated with or certified by PNO.
+
+The license of pn-device-sim follows; the licenses of the components it contains are in the
+LICENSES folder and in its manual.
+

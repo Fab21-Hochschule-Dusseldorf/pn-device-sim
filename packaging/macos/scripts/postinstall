@@ -1,0 +1,14 @@
+#!/bin/sh
+# Raw Ethernet for the user who installs: the group access_bpf (made when missing), the user in
+# it, and the packet filter devices open to it now and after every start.
+set -e
+dseditgroup -o read access_bpf >/dev/null 2>&1 || dseditgroup -o create -r "Access to the packet filter devices" access_bpf
+user=$(stat -f %Su /dev/console)
+if [ -n "$user" ] && [ "$user" != root ]; then
+	dseditgroup -o edit -a "$user" -t user access_bpf
+fi
+chown root:wheel "/Library/LaunchDaemons/io.github.fab21-hochschule-dusseldorf.pn-device-sim.bpf.plist"
+chmod 644 "/Library/LaunchDaemons/io.github.fab21-hochschule-dusseldorf.pn-device-sim.bpf.plist"
+launchctl bootout system/io.github.fab21-hochschule-dusseldorf.pn-device-sim.bpf >/dev/null 2>&1 || true
+launchctl bootstrap system "/Library/LaunchDaemons/io.github.fab21-hochschule-dusseldorf.pn-device-sim.bpf.plist"
+exit 0

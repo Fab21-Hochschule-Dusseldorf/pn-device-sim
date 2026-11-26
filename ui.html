@@ -1,0 +1,623 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pn-device-sim</title>
+<style>
+  :root {
+    --bg: #f4f5f7; --card: #ffffff; --line: #d5d9e0; --text: #1d2430; --muted: #6b7380; --accent: #2563eb;
+    --on: #16a34a; --off: #c9ced6; --out: #d97706; --bad: #dc2626; --warn: #ca8a04; --bar: #2563eb;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #14171c; --card: #1d2128; --line: #343a44; --text: #e6e9ee; --muted: #9aa3af; --accent: #60a5fa;
+      --on: #22c55e; --off: #3b424d; --out: #f59e0b; --bad: #ef4444; --warn: #eab308; --bar: #60a5fa; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.35 system-ui, sans-serif; }
+  header { display: flex; align-items: center; gap: 16px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--card); position: sticky; top: 0; z-index: 1; }
+  header b { font-size: 14px; }
+  header .man { color: var(--muted); font-size: 13px; text-decoration: none; } header .man:hover { color: var(--text); }
+  header .man + .man { margin-left: -4px; }
+  dialog#about { background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 16px 20px; max-width: 520px; font-size: 13px; }
+  dialog#about::backdrop { background: rgb(0 0 0 / 0.35); }
+  dialog#about h2 { margin: 0 0 2px; font-size: 16px; } dialog#about table { width: 100%; border-collapse: collapse; margin: 8px 0; }
+  dialog#about td { padding: 2px 6px 2px 0; vertical-align: top; } dialog#about td + td { color: var(--muted); }
+  dialog#about a { color: var(--accent); } dialog#about .actions { justify-content: flex-end; }
+  .tabs button { background: none; border: 0; color: var(--muted); font: inherit; padding: 4px 8px; cursor: pointer; border-bottom: 2px solid transparent; }
+  .tabs button.active { color: var(--text); border-bottom-color: var(--accent); }
+  .err { color: var(--bad); flex: 1; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .kv.err { text-align: left; white-space: normal; margin-top: 4px; }
+  .lost { margin-top: 8px; padding: 4px 0 4px 8px; border-left: 3px solid var(--warn); font-size: 12px; }
+  .lost .why, .lost .measure { color: var(--muted); margin-top: 3px; }
+  main { padding: 16px; }
+  h2 { font-size: 14px; margin: 0 0 10px; font-weight: 600; }
+  h2 small { color: var(--muted); font-weight: 400; }
+  section { margin-bottom: 22px; }
+  .empty { color: var(--muted); }
+  .rack { display: flex; gap: 6px; align-items: stretch; overflow-x: auto; padding-bottom: 8px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 8px; min-width: 132px; max-width: 190px; flex: 0 0 auto; }
+  .card.head { min-width: 170px; }
+  .slot { color: var(--muted); font-size: 11px; }
+  .name { font-weight: 600; margin: 2px 0 8px; min-height: 2.7em; }
+  .dir { color: var(--muted); font-size: 11px; margin: 8px 0 3px; text-transform: uppercase; letter-spacing: .04em; }
+  .row { display: flex; align-items: center; gap: 6px; padding: 1px 0; }
+  .row.click { cursor: pointer; border-radius: 3px; }
+  .row.click:hover { background: color-mix(in srgb, var(--line) 45%, transparent); }
+  .led { width: 10px; height: 10px; border-radius: 50%; background: var(--off); flex: 0 0 auto; }
+  .led.on { background: var(--on); box-shadow: 0 0 6px var(--on); }
+  .out .led.on { background: var(--out); box-shadow: 0 0 6px var(--out); }
+  .stale { opacity: .45; }
+  .label { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .analog { margin: 4px 0 6px; }
+  .bar { height: 6px; background: var(--off); border-radius: 3px; overflow: hidden; margin: 2px 0; }
+  .bar > div { height: 100%; background: var(--bar); width: 0; }
+  .bar.bipolar { background: linear-gradient(to right, var(--off) calc(50% - 1px), var(--muted) 0 calc(50% + 1px), var(--off) 0); }
+  .val { font: 11px ui-monospace, monospace; color: var(--muted); }
+  input[type=range] { width: 100%; margin: 2px 0 0; }
+  input, select, button.b { font: inherit; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 4px; padding: 3px 6px; }
+  .card input[type=number], .card input[type=text] { width: 100%; font: 11px ui-monospace, monospace; padding: 2px 4px; }
+  button.b { background: var(--card); cursor: pointer; }
+  button.b.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .state { display: flex; align-items: center; gap: 6px; margin: 4px 0; }
+  .state .led.ok { background: var(--on); box-shadow: 0 0 6px var(--on); }
+  .state .led.busy { background: var(--warn); }
+  .state .led.none { background: var(--bad); animation: blink 1s steps(2) infinite; }
+  @keyframes blink { 50% { opacity: .25; } }
+  .state .led.signal { background: var(--out); box-shadow: 0 0 8px var(--out); animation: blink .5s steps(2) 6; } /* (a DCP Signal: as a real device flashes) */
+  .kv { color: var(--muted); font-size: 12px; }
+  .kv b { color: var(--text); font-weight: 500; }
+  .note { color: var(--muted); font-size: 11px; }
+  .note.warn { color: var(--warn); }
+  .rng { color: var(--muted); font-size: 11px; margin-bottom: 2px; }
+  .name.click { cursor: pointer; }
+  .name.click:hover { text-decoration: underline; }
+  .params { max-width: 900px; margin-top: 4px; }
+  .params td { border-top: 1px solid var(--line); vertical-align: top; }
+  .params td.menu { color: var(--muted); width: 22%; }
+  .params td.pv { font-weight: 500; }
+  .diag .label { color: var(--bad); }
+  .form { background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 12px; margin-bottom: 12px; max-width: 760px; }
+  .field { display: grid; grid-template-columns: 110px 1fr; gap: 8px; align-items: center; margin: 6px 0; }
+  .field > :last-child { min-width: 0; }
+  .field select, .field input { width: 100%; }
+  table { border-collapse: collapse; width: 100%; margin-top: 6px; }
+  td, th { padding: 3px 4px; text-align: left; }
+  th { color: var(--muted); font-weight: 400; font-size: 11px; }
+  td.n { width: 84px; } td.n input { width: 76px; }
+  td select { width: 100%; }
+  .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+</style>
+</head>
+<body>
+<header>
+  <b>pn-device-sim</b>
+  <span class="tabs"><button data-tab="run" class="active">Stations</button><button data-tab="cfg">Configure</button></span>
+  <span class="err" id="err"></span>
+  <a class="man" href="/manual/" target="_blank">Manual</a>
+  <a class="man" href="#about" id="about-link">About</a>
+</header>
+<dialog id="about" aria-labelledby="about-title"></dialog>
+<main id="run"></main>
+<main id="cfg" hidden></main>
+<script>
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+let rigGen; // (the rig's number the last PUT made or met)
+const api = async (method, path, body, headers) => {
+  const r = await fetch(path, { method, headers, body: body == null ? undefined : typeof body === "string" || body instanceof Blob ? body : JSON.stringify(body) });
+  if (r.headers.has("X-Rig-Gen")) rigGen = +r.headers.get("X-Rig-Gen"); // (the number of the rig a PUT made, or met)
+  if (!r.ok) throw Object.assign(new Error((await r.text()).trim() || r.statusText), { status: r.status });
+  return r.status === 204 ? null : r.json();
+};
+const FULL = 27648; // a 16-bit analog value's nominal range end (the common convention; a channel's own scaling comes later)
+
+// ---- tabs ----
+for (const b of document.querySelectorAll(".tabs button")) b.onclick = () => {
+  for (const x of document.querySelectorAll(".tabs button")) x.classList.toggle("active", x === b);
+  document.getElementById("run").hidden = b.dataset.tab !== "run";
+  document.getElementById("cfg").hidden = b.dataset.tab !== "cfg";
+  if (b.dataset.tab === "cfg") {
+    // a draft stays a draft, unless the rig was applied elsewhere since: an unchanged draft is
+    // reloaded, a changed one only when its author agrees
+    const stale = cfg && cfgGen !== gen, edited = cfg && JSON.stringify(cfg) !== applied;
+    const reload = !cfg || stale && (!edited || confirm("The rig was changed elsewhere since you opened this draft. Discard the draft and load the rig as it runs?"));
+    if (stale && !reload) cfgGen = gen; // (kept on purpose: asked once)
+    (reload ? showConfig() : renderConfig()).catch(e => alert(e.message));
+  }
+  history.replaceState(null, "", b.dataset.tab === "cfg" ? "#configure" : "#");
+};
+
+// ---- stations: their racks, updated from the event stream ----
+let gen = -1, updates = {}, panels = {}, last = {}; // by station name: update functions, the parameter panel, the last state
+
+async function showStations() {
+  const run = document.getElementById("run");
+  const list = await api("GET", "api/stations");
+  run.replaceChildren();
+  updates = {}; panels = {};
+  if (!list.length) run.append(el("p", "empty", "No station runs. Configure one under Configure."));
+  for (const st of list) {
+    const sec = el("section"), h = el("h2", null, st.name + " ");
+    h.append(el("small", null, [st.station, st.vendor, st.order].filter(Boolean).join(" · ")));
+    const rack = el("div", "rack"), up = updates[st.name] = [], box = el("div");
+    panels[st.name] = { box, slot: null, sig: "" };
+    const dapView = st.slots.find(v => v.slot === 0); // (the head module's own IO data, if any)
+    rack.append(head(st, up, dapView), ...st.slots.filter(v => v.slot !== 0).map(v => module(st.name, v, up)));
+    sec.append(h, rack, box);
+    run.append(sec);
+  }
+  run.append(el("p", "note warn", "Not a PROFINET device: a teaching and laboratory tool for higher education only. A station takes the identity of its GSDML file's device; run it only in closed laboratory networks."));
+  run.append(el("p", "note", "Inputs (to the PLC) can be set here: click a bit, drag a value. Outputs (from the PLC) are dimmed while the PLC marks them invalid. A module's name shows its parameters."));
+}
+
+function head(st, up, dapView) {
+  const c = el("div", "card head"), title = el("div", "name click", st.station);
+  title.title = "Show its parameters";
+  title.onclick = () => toggleParams(st.name, 0);
+  c.append(el("div", "slot", "slot 0"), title);
+  const s = el("div", "state"), led = el("div", "led none"), txt = el("span", null, "no connection");
+  s.append(led, txt);
+  const name = el("div", "kv"), ip = el("div", "kv"), mac = el("div", "kv"), ctrl = el("div", "kv"), tim = el("div", "kv"), notice = el("div", "kv err"), lost = el("div", "lost");
+  c.append(s, name, ip, mac, ctrl, tim, notice, lost);
+  if (dapView) c.append(...ioBoxes(st.name, dapView, up));
+  let flashed = 0, flashUntil = 0; // (the last DCP Signal flashed, and until when)
+  up.push(d => {
+    const st = d.conn.state;
+    if (d.signal && d.signal !== flashed && Date.now() - d.signal < 3000) { // (a new DCP Signal: flash 3 s)
+      flashed = d.signal; flashUntil = d.signal + 3000;
+      setTimeout(() => led.classList.remove("signal"), flashUntil - Date.now());
+    }
+    led.className = "led " + (st === "Data" ? "ok" : st === "Parameterizing" || st === "ApplicationReadyPending" ? "busy" : "none") + (Date.now() < flashUntil ? " signal" : "");
+    txt.textContent = st === "Data" ? "exchanging data" : st === "None" || st === "Closed" ? "no connection" : "connecting";
+    name.replaceChildren("name ", el("b", null, d.name || "none (a new device)"));
+    ip.replaceChildren("IP ", el("b", null, d.ip));
+    mac.replaceChildren("MAC ", el("b", null, d.mac));
+    ctrl.textContent = d.conn.controller ? `PLC ${d.conn.controller}` : "";
+    const t = d.conn.timing; // (as the PLC asked for it: it sends every cycle, the station waits data hold)
+    tim.textContent = t ? `cycle ${t.cycleMs} ms (${t.sendClockMs} ms × ${t.reductionRatio}), data hold ${t.dataHoldMs} ms (× ${t.dataHoldFactor})`
+      : d.conn.cycleMs ? `cycle ${d.conn.cycleMs} ms` : "";
+    const l = d.lost, time = s => new Date(s).toLocaleTimeString();
+    const more = Object.assign(el("a", "measure", "More in the manual"), { href: "/manual/how-to/connection-losses.html", target: "_blank" });
+    lost.hidden = !l;
+    if (l) lost.replaceChildren(el("b", null, `connection lost ${time(l.at)}` + (l.count > 1 ? `, ${l.count}× since ${time(l.first)}` : "")),
+      el("div", "why", l.reason), ...(l.measure ? [el("div", "measure", "Recommended: " + l.measure)] : []), more);
+    notice.textContent = d.notice || "";
+  });
+  return c;
+}
+
+const pos = (slot, subslot, dir, offset, bit) => `${slot}.${subslot}.${dir}.${offset}.${bit || 0}`;
+const digits = c => { const span = Math.abs(c.hi - c.lo); return span < 2 ? 4 : span < 100 ? 2 : 1; };
+
+function item(station, v, sub, it, box, up) {
+  const isIn = it.dir === "in";
+  const set = values => api("POST", `api/stations/${encodeURIComponent(station)}/channels`, values).catch(e => alert(e.message));
+  const chan = (d, bit) => d.byPos[pos(v.slot, sub.subslot, it.dir, it.offset, bit)];
+  if (it.bits) {
+    for (let n = 0; n < 8 * it.size; n++) {
+      const label = (it.bitTexts && it.bitTexts[n]) || `${it.text} ${it.first + n}`;
+      const r = el("div", "row" + (isIn ? " click" : "")), led = el("div", "led");
+      r.append(led, el("span", "label", label));
+      r.title = label;
+      let c;
+      if (isIn) r.onclick = () => c && set({ [c.id]: { on: !c.on } });
+      up.push(d => {
+        c = chan(d, n);
+        led.classList.toggle("on", !!(c && c.on)); r.classList.toggle("stale", !(c && c.good));
+        const f = c && d.faults[c.id]; r.classList.toggle("diag", !!f); r.title = f ? `${label}: ${f.join(", ")}` : label;
+      });
+      box.append(r);
+    }
+  } else if (it.type === "Integer16") {
+    const a = el("div", "analog"), rng = el("div", "rng"), bar = el("div", "bar"), fill = el("div"), val = el("div", "val");
+    bar.append(fill);
+    a.append(el("div", "label", it.text), rng, ...(isIn ? [] : [bar]), val); // (an input's slider is its bar)
+    let c, slider, num, sig = "";
+    // a channel with a unit is set physically, one without normalized (0..1, -1..1 around zero)
+    const mode = c => c.kind === "off" ? "off" : c.unit ? "physical" : "normalized";
+    if (isIn) {
+      slider = el("input"); slider.type = "range";
+      num = el("input"); num.type = "number";
+      slider.oninput = () => c && set({ [c.id]: { [mode(c)]: +slider.value } });
+      num.onchange = () => c && set({ [c.id]: { [mode(c)]: +num.value } });
+      a.append(slider, num);
+    }
+    up.push(d => {
+      c = chan(d, 0);
+      if (!c) return;
+      const m = mode(c);
+      rng.textContent = c.range || (c.kind === "analog" ? "range unknown: 0..27648 is 0..100 %" : c.kind);
+      if (slider && [m, c.lo, c.hi, c.kind].join() !== sig) {
+        sig = [m, c.lo, c.hi, c.kind].join();
+        const [lo, hi] = m === "physical" ? (c.kind === "temperature" ? [-50, 200] : [c.lo, c.hi]) : [c.lo < 0 ? -1 : 0, 1];
+        slider.min = num.min = lo; slider.max = num.max = hi; slider.step = num.step = (hi - lo) / 1000;
+        slider.disabled = num.disabled = m === "off";
+      }
+      // a bipolar range's bar grows from its middle (zero) to either side
+      const bi = c.lo < 0, x = Math.max(bi ? -1 : 0, Math.min(1, c.normalized ?? (c.raw ?? 0) / FULL));
+      bar.classList.toggle("bipolar", bi);
+      fill.style.marginLeft = (bi ? 50 + 50 * Math.min(0, x) : 0) + "%";
+      fill.style.width = (bi ? 50 : 100) * Math.abs(x) + "%";
+      val.textContent = m === "off" ? "deactivated"
+        : m === "physical" ? `${(c.physical ?? 0).toFixed(digits(c))} ${c.unit}  ·  raw ${c.raw ?? 0}`
+        : `${(100 * (c.normalized ?? 0)).toFixed(1)} %  ·  raw ${c.raw ?? 0}`;
+      a.classList.toggle("stale", !c.good);
+      const f = d.faults[c.id]; a.classList.toggle("diag", !!f); a.title = f ? f.join(", ") : "";
+      const shown = m === "physical" ? c.physical : c.normalized;
+      if (slider && shown != null && document.activeElement !== slider) slider.value = shown;
+      if (num && shown != null && document.activeElement !== num) num.value = +shown.toFixed(digits(c) + 1);
+    });
+    box.append(a);
+  } else {
+    const r = el("div", "analog"), val = el("div", "val");
+    r.append(el("div", "label", `${it.text} (${it.type})`), val);
+    let c, t;
+    if (isIn) {
+      t = el("input"); t.type = "text";
+      t.onchange = () => {
+        if (!c) return;
+        if (c.raw != null) return set({ [c.id]: { raw: +t.value } });
+        api("POST", `api/stations/${encodeURIComponent(station)}/inputs`, { slot: v.slot, subslot: sub.subslot, offset: it.offset, data: t.value.replace(/\s/g, "") }).catch(e => alert(e.message));
+      };
+      r.append(t);
+    }
+    up.push(d => {
+      c = chan(d, 0);
+      if (!c) return;
+      const shown = c.raw != null ? String(c.raw) : (c.hex || "");
+      val.textContent = (c.raw != null ? shown : shown.replace(/(..)/g, "$1 ").trim()) || "–";
+      r.classList.toggle("stale", !c.good);
+      const f = d.faults[c.id]; r.classList.toggle("diag", !!f); r.title = f ? f.join(", ") : "";
+      if (t && document.activeElement !== t) t.value = shown;
+    });
+    box.append(r);
+  }
+}
+
+function module(station, v, up) {
+  const c = el("div", "card"), name = el("div", "name click", v.module);
+  name.title = "Show its parameters";
+  name.onclick = () => toggleParams(station, v.slot);
+  c.append(el("div", "slot", `slot ${v.slot}`), name, ...ioBoxes(station, v, up));
+  return c;
+}
+
+function ioBoxes(station, v, up) {
+  const boxes = [];
+  for (const sub of v.subs) {
+    for (const dir of ["in", "out"]) {
+      const items = sub.items.filter(i => i.dir === dir);
+      if (!items.length) continue;
+      const box = el("div", dir);
+      box.append(el("div", "dir", dir === "in" ? "to the PLC" : "from the PLC"));
+      for (const it of items) item(station, v, sub, it, box, up);
+      boxes.push(box);
+    }
+  }
+  return boxes;
+}
+
+// ---- a module's faults: raised here, they reach the PLC as diagnosis alarms ----
+let FAULTS = []; // (the server's fault names, fetched with the first panel)
+
+function faultsForm(station, slot) {
+  const st = last[station] || { channels: [], diagnoses: [] };
+  const box = el("div");
+  box.append(el("div", "dir", "faults (the PLC gets a diagnosis alarm)"));
+  const diagnose = q => api("POST", `api/stations/${encodeURIComponent(station)}/diagnoses`, q).catch(e => alert(e.message));
+  const t = el("table");
+  for (const g of (st.diagnoses || []).filter(g => g.slot === slot)) {
+    const tr = el("tr"), clr = el("button", "b", "Clear");
+    clr.onclick = () => diagnose({ channel: g.channel, fault: g.fault, on: false });
+    const c = (st.channels || []).find(c => c.id === g.channel);
+    tr.append(el("td", "menu", c ? c.name : g.channel || "the submodule"), el("td", "pv", g.fault), el("td", null));
+    if (g.channel) tr.lastChild.append(clr);
+    t.append(tr);
+  }
+  box.append(t);
+  const chans = (st.channels || []).filter(c => c.slot === slot);
+  if (!chans.length) return box.append(el("p", "empty", "No channels.")), box;
+  const p = panels[station], ch = el("select"), fault = el("select"), raise = el("button", "b", "Raise");
+  for (const c of chans) ch.append(new Option(`${c.name} (${c.id})`, c.id));
+  for (const f of FAULTS) fault.append(new Option(f, f));
+  const pick = (p.picks ||= {})[slot]; // (kept across redraws, per module)
+  if (pick && chans.some(c => c.id === pick.ch)) ch.value = pick.ch;
+  if (pick && FAULTS.includes(pick.fault)) fault.value = pick.fault;
+  ch.onchange = fault.onchange = () => p.picks[slot] = { ch: ch.value, fault: fault.value };
+  raise.onclick = () => { p.picks[slot] = { ch: ch.value, fault: fault.value }; diagnose({ channel: ch.value, fault: fault.value, on: true }); };
+  const row = el("div", "actions");
+  row.append(ch, fault, raise);
+  box.append(row);
+  return box;
+}
+
+// ---- a module's parameters ----
+function toggleParams(station, slot) {
+  const p = panels[station];
+  p.slot = p.slot === slot ? null : slot;
+  renderParams(station).catch(e => alert(e.message));
+}
+
+async function renderParams(station) {
+  const p = panels[station];
+  if (p.slot == null) return p.box.replaceChildren();
+  if (!FAULTS.length) FAULTS = await api("GET", "api/faults");
+  const subs = (await api("GET", `api/stations/${encodeURIComponent(station)}/parameters`)).filter(s => s.slot === p.slot);
+  const box = el("div", "form params");
+  box.append(el("h2", null, `Slot ${p.slot}: ${subs[0]?.module || ""} – parameters`));
+  for (const s of subs) for (const r of s.records) {
+    box.append(el("div", "dir", `${r.name || "record"} (record ${r.index}) · ${r.written ? "as the PLC wrote it" : "the file's defaults: the PLC has not written it"}`));
+    const t = el("table");
+    for (const q of r.params) {
+      const tr = el("tr");
+      tr.append(el("td", "menu", (q.menu || []).slice(1).join(" / ")), el("td", null, q.name), el("td", "pv", q.text || (q.type === "Bit" ? (q.value ? "yes" : "no") : String(q.value))));
+      t.append(tr);
+    }
+    if (!r.params.length) t.append(el("tr", null, "–"));
+    box.append(t);
+  }
+  if (!subs.length || subs.every(s => !s.records.length)) box.append(el("p", "empty", "The file gives this module no parameters."));
+  box.append(faultsForm(station, p.slot), alarmForm(station, p.slot, subs.map(s => s.subslot)));
+  p.box.replaceChildren(box);
+}
+
+// ---- a module's process alarm (a hardware interrupt: a limit crossed, an edge at an input) ----
+function alarmForm(station, slot, subslots) {
+  const box = el("div");
+  box.append(el("div", "dir", "process alarm (the PLC gets it and acknowledges it)"));
+  const sub = el("select"), usi = el("input"), data = el("input"), send = el("button", "b", "Send");
+  for (const s of subslots.length ? subslots : [1]) sub.append(new Option(`subslot ${s}`, s));
+  usi.placeholder = "USI (optional, e.g. 0x0001)"; data.placeholder = "data, hex (optional)";
+  send.onclick = async () => {
+    try {
+      await api("POST", `api/stations/${encodeURIComponent(station)}/alarms`, { slot, subslot: +sub.value, usi: usi.value ? Number(usi.value) : 0, data: data.value.trim() });
+      send.textContent = "Sent ✓"; setTimeout(() => send.textContent = "Send", 1500);
+    } catch (e) { alert(e.message); }
+  };
+  const row = el("div", "actions");
+  row.append(sub, usi, data, send);
+  box.append(row);
+  return box;
+}
+
+new EventSource("api/events").onmessage = async e => {
+  const ev = JSON.parse(e.data);
+  document.getElementById("err").textContent = ev.error || "";
+  if (ev.gen !== gen) {
+    gen = ev.gen; await showStations();
+    const m = location.hash.match(/^#params=(.+)\/(\d+)$/); // (a link to a module's parameters)
+    if (m && panels[decodeURIComponent(m[1])]) toggleParams(decodeURIComponent(m[1]), +m[2]);
+  }
+  for (const [name, st] of Object.entries(ev.stations)) {
+    st.byPos = {}; st.faults = {};
+    for (const c of st.channels || []) st.byPos[pos(c.slot, c.subslot, c.dir, c.offset, c.kind === "digital" ? c.bit : 0)] = c;
+    for (const g of st.diagnoses || []) if (g.channel) (st.faults[g.channel] ||= []).push(g.fault);
+    last[name] = st;
+    for (const u of updates[name] || []) u(st);
+    const p = panels[name], sig = JSON.stringify([st.records, st.diagnoses]);
+    if (p && p.sig !== sig) { p.sig = sig; renderParams(name).catch(() => {}); }
+  }
+};
+
+// ---- configuration ----
+// (as the server reads a value list: one it cannot read holds nothing)
+const inList = (list, n) => {
+  const toks = (list || "").trim().split(/\s+/).filter(Boolean);
+  if (toks.some(t => !/^\d+(\.\.\d+)?$/.test(t))) return false;
+  const ranges = toks.map(t => t.split("..").map(Number)).map(([a, b = a]) => [a, b]);
+  if (ranges.some(([a, b]) => b > 0xffff || b < a)) return false;
+  return ranges.some(([a, b]) => n >= a && n <= b);
+};
+const allowedIn = (list, n) => !(list || "").trim() || inList(list, n); // (a module naming no slots may take any)
+const topOf = list => Math.max(0, ...(list || "").trim().split(/[\s.]+/).map(Number).filter(Number.isFinite));
+const catalogs = {}; // "file|dap" -> catalog
+const dapsOf = {}; // file -> head modules
+let cfg, cfgPath, applied, cfgGen; // (applied: the configuration the server runs, as JSON; cfgGen: the rig's number then)
+
+// putRig applies a draft over the rig it was made from (the server refuses it with 409 when the
+// rig was changed elsewhere since: asked, it then goes over that one).
+async function putRig(draft) {
+  const sent = JSON.stringify(draft);
+  try { await api("PUT", "api/config", draft, cfgGen == null ? {} : { "X-Rig-Expect": String(cfgGen) }); }
+  catch (e) {
+    if (e.status === 409) {
+      if (!confirm("The rig was changed elsewhere since you opened this draft. Apply your draft over it?")) throw Object.assign(new Error("Not applied."), { status: 409 });
+      cfgGen = rigGen;
+      return putRig(draft);
+    }
+    if (e.status === 422) { applied = sent; cfgGen = rigGen; }
+    throw e;
+  }
+  applied = sent; cfgGen = rigGen;
+}
+
+async function showConfig() {
+  for (const k in catalogs) delete catalogs[k]; // (a moved rig's relative paths name other files)
+  for (const k in dapsOf) delete dapsOf[k];
+  const c = await api("GET", "api/config");
+  cfg = structuredClone(c.config); cfgPath = c.path; cfgGen = c.gen;
+  cfg.stations ||= [];
+  applied = JSON.stringify(cfg);
+  await renderConfig();
+  applied = JSON.stringify(cfg); // (again after the form filled in what the file leaves out)
+}
+
+async function renderConfig() {
+  const root = document.getElementById("cfg");
+  root.replaceChildren();
+  const [ifs, files] = await Promise.all([api("GET", "api/interfaces"), api("GET", "api/gsdml")]);
+  const rigForm = el("div", "form");
+  rigForm.append(el("h2", null, "Rig"));
+  const iface = el("select");
+  iface.append(new Option("demo – a virtual network with a PLC of its own", "demo"));
+  for (const i of ifs.interfaces) iface.append(new Option(`${i.name}${i.addresses ? "  " + i.addresses.filter(a => !a.includes(":")).join(", ") : ""}${i.up ? "" : "  (down)"}`, i.name));
+  if (cfg.interface && ![...iface.options].some(o => o.value === cfg.interface)) iface.append(new Option(`${cfg.interface}  (not found)`, cfg.interface));
+  iface.value = cfg.interface || "demo"; cfg.interface = iface.value;
+  iface.onchange = () => cfg.interface = iface.value;
+  const f = el("div", "field"); f.append(el("label", null, "Interface"), iface);
+  rigForm.append(f, el("div", "note", `Raw Ethernet: ${ifs.backend}. A station without an address of its own answers with the interface's (give the PLC that one); one with "dcp" or an address has its own MAC and IP.` + (cfgPath ? ` File: ${cfgPath}` : "")));
+  root.append(rigForm);
+  for (const [i, sc] of cfg.stations.entries()) root.append(await stationForm(sc, i, files));
+  const acts = el("div", "actions");
+  const btn = (text, fn, primary) => { const b = el("button", "b" + (primary ? " primary" : ""), text); b.onclick = () => fn().catch(e => alert(e.message)); return b; };
+  acts.append(
+    btn("Add station", async () => { cfg.stations.push({ name: `station-${cfg.stations.length + 1}`, ip: "dcp" /* (an address of its own: the computer's is its soft PLC's) */, gsdml: files[0] || "", slots: {} }); renderConfig(); }),
+    btn("Apply", async () => {
+      try { await putRig(cfg); }
+      catch (e) { if (e.status === 422) throw new Error("Applied, but it does not run: " + e.message); throw e; }
+      document.querySelector('[data-tab="run"]').click();
+    }, true),
+    btn("Discard changes", async () => showConfig()),
+    btn("Save", async () => {
+      if (JSON.stringify(cfg) !== applied) { // (unchanged: the running stations stay connected)
+        try { await putRig(cfg); } catch (e) { if (e.status === 409) return; if (e.status !== 422) throw e; }
+      }
+      const path = cfgPath || prompt("Save the rig to which file?", "rig.json");
+      if (!path) return;
+      let r;
+      try { r = await api("POST", "api/config/save" + (cfgPath ? "" : "?path=" + encodeURIComponent(path)), null, cfgGen == null ? {} : { "X-Rig-Expect": String(cfgGen) }); }
+      catch (e) {
+        if (e.status !== 409) throw e;
+        if (confirm("The rig was changed elsewhere, nothing was saved. Load the rig as it runs now (your draft is dropped)?")) await showConfig();
+        return;
+      }
+      alert("Saved to " + r.path);
+      const dir = p => (p || "").replace(/[^/\\]*$/, "");
+      const now = (await api("GET", "api/config")).gen;
+      if (dir(r.path) !== dir(cfgPath) || now !== cfgGen) await showConfig(); // (the page shows what was saved: a new folder rewrote the GSDML paths, or the rig was another's)
+      cfgPath = r.path;
+    }),
+    btn("Download JSON", async () => { const a = el("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(cfg, null, 2)], { type: "application/json" })); a.download = "rig.json"; a.click(); }),
+    btn("Load JSON…", async () => pick(".json", async file => { cfg = JSON.parse(await file.text()); cfg.stations ||= []; renderConfig(); })),
+    btn("Upload GSDML…", async () => pick(".xml,.zip", async file => { await api("POST", "api/gsdml?name=" + encodeURIComponent(file.name), file); renderConfig(); })),
+  );
+  root.append(acts);
+}
+
+function pick(accept, fn) {
+  return new Promise((ok, no) => { const i = el("input"); i.type = "file"; i.accept = accept; i.onchange = () => i.files[0] ? fn(i.files[0]).then(ok, no) : ok(); i.click(); });
+}
+
+async function stationForm(sc, index, files) {
+  const box = el("div", "form");
+  const field = (label, input) => { const f = el("div", "field"); f.append(el("label", null, label), input); box.append(f); return input; };
+  box.append(el("h2", null, `Station ${index + 1}`));
+  const name = field("Name", el("input")); name.value = sc.name || ""; name.oninput = () => sc.name = name.value.trim();
+  name.placeholder = "empty: a new device, which the PLC or an engineering tool names by DCP";
+  name.title = "The device name the PLC knows it by";
+  const ipf = field("Address", el("input")); ipf.value = sc.ip || "";
+  ipf.placeholder = "empty: the interface's (one station) · dcp: set by the PLC · or 192.168.0.50/24";
+  ipf.oninput = () => { const v = ipf.value.trim(); if (v) sc.ip = v; else delete sc.ip; };
+  const macf = field("MAC", el("input")); macf.value = sc.mac || "";
+  macf.placeholder = "with an address of its own: made from its name when empty";
+  macf.oninput = () => { const v = macf.value.trim(); if (v) sc.mac = v; else delete sc.mac; };
+  const file = field("GSDML", el("select"));
+  for (const f of new Set([...files, sc.gsdml].filter(Boolean))) file.append(new Option(f.split("/").pop(), f));
+  file.value = sc.gsdml || "";
+  file.onchange = () => { sc.gsdml = file.value; sc.dap = ""; sc.slots = {}; delete sc.ports; renderConfig(); };
+  const removable = () => { const del = el("button", "b", "Remove station"), acts = el("div", "actions"); del.onclick = () => { cfg.stations.splice(index, 1); renderConfig(); }; acts.append(del); box.append(acts); return box; };
+  if (!sc.gsdml) { box.append(el("p", "empty", "Upload a GSDML file (Upload GSDML…), or a zip of one.")); return removable(); }
+  const dap = field("Head module", el("select"));
+  let list;
+  try { list = dapsOf[sc.gsdml] ||= await api("GET", "api/gsdml/daps?file=" + encodeURIComponent(sc.gsdml)); }
+  catch (e) { box.append(el("p", "kv err", e.message)); return removable(); }
+  for (const d of list) dap.append(new Option(d.name === d.id ? d.id : `${d.name}  (${d.id})`, d.id));
+  sc.dap ||= list[0]?.id || ""; dap.value = sc.dap;
+  dap.onchange = () => { sc.dap = dap.value; sc.slots = {}; delete sc.ports; renderConfig(); };
+  const dapSlots = (list.find(d => d.id === sc.dap) || {}).slots; // (the slots the head module has)
+  const key = sc.gsdml + "|" + sc.dap;
+  if (![...dap.options].some(o => o.value === sc.dap)) dap.append(new Option(`${sc.dap}  (not in the file)`, sc.dap)), dap.value = sc.dap;
+  let cat;
+  try { cat = catalogs[key] ||= await api("GET", `api/gsdml/catalog?file=${encodeURIComponent(sc.gsdml)}&dap=${encodeURIComponent(sc.dap)}`); }
+  catch (e) { box.append(el("p", "kv err", e.message)); return removable(); } // (choose another head module, or remove the station)
+  const t = el("table"), hr = el("tr");
+  hr.append(el("th", null, "Slot"), el("th", null, "Module"), el("th", null, "Full scale"), el("th"));
+  t.append(hr);
+  sc.slots ||= {};
+  const slots = Object.keys(sc.slots).map(Number).sort((a, b) => a - b);
+  for (const s of slots) {
+    const tr = el("tr"), n = el("input"), sel = el("select"), fs = el("input"), rm = el("button", "b", "✕");
+    n.type = "number"; n.min = 1; n.value = s;
+    n.onchange = () => {
+      const v = +n.value;
+      if (dapSlots && !inList(dapSlots, v)) alert(`The head module has no slot ${v} (its slots: ${dapSlots}).`);
+      else if (v >= 1 && !(v in sc.slots)) {
+        sc.slots[v] = sc.slots[s]; delete sc.slots[s];
+        if (sc.fullScale?.[s]) { sc.fullScale[v] = sc.fullScale[s]; delete sc.fullScale[s]; }
+      }
+      renderConfig();
+    };
+    for (const m of cat.modules.filter(m => allowedIn(m.slots, s) || m.name === sc.slots[s])) sel.append(new Option(`${m.name}  (${m.in} in, ${m.out} out)`, m.name));
+    sel.value = sc.slots[s]; sel.onchange = () => sc.slots[s] = sel.value;
+    // the raw value at the end of the nominal range of the module's analog channels (empty: 27648)
+    fs.type = "number"; fs.min = 1; fs.max = 32767; fs.placeholder = "27648"; fs.value = sc.fullScale?.[s] || "";
+    fs.title = "The raw value at the end of the nominal range of this module's analog channels; empty: 27648";
+    fs.onchange = () => {
+      sc.fullScale ||= {};
+      if (fs.value === "") delete sc.fullScale[s]; else sc.fullScale[s] = +fs.value;
+      if (!Object.keys(sc.fullScale).length) delete sc.fullScale;
+    };
+    rm.onclick = () => { delete sc.slots[s]; if (sc.fullScale) { delete sc.fullScale[s]; if (!Object.keys(sc.fullScale).length) delete sc.fullScale; } renderConfig(); };
+    const a = el("td", "n"), b = el("td"), f = el("td", "n"), c = el("td"); a.append(n); b.append(sel); f.append(fs); c.append(rm);
+    tr.append(a, b, f, c); t.append(tr);
+  }
+  box.append(t);
+  const fixed = cat.modules.filter(m => m.fixed);
+  if (fixed.length) box.append(el("div", "note", "Fixed by the file (plugged without naming them): " + fixed.map(m => `slot ${m.fixed}: ${m.name}`).join(", ")));
+  // a port submodule per subslot: the file's choice, none, or one the file allows there
+  const bySub = {};
+  for (const p of cat.ports || []) (bySub[p.subslot] ||= []).push(p);
+  for (const [sub, ps] of Object.entries(bySub)) {
+    const sel = field(`Port ${(+sub - 0x8000)}`, el("select"));
+    const dflt = ps.find(p => p.default);
+    sel.append(new Option(`the file's choice (${dflt ? dflt.id : "none"})`, "\u0000"), new Option("none", ""));
+    for (const p of ps) sel.append(new Option(p.id, p.id));
+    sel.value = sc.ports && sub in sc.ports ? sc.ports[sub] : "\u0000";
+    sel.onchange = () => {
+      sc.ports ||= {};
+      if (sel.value === "\u0000") delete sc.ports[sub]; else sc.ports[sub] = sel.value;
+      if (!Object.keys(sc.ports).length) delete sc.ports;
+    };
+  }
+  const acts = el("div", "actions"), add = el("button", "b", "Add module"), del = el("button", "b", "Remove station");
+  add.onclick = () => {
+    const anywhere = cat.modules.some(m => !(m.slots || "").trim());
+    const top = Math.min(anywhere ? 0x7fff : Math.max(0, ...cat.modules.map(m => topOf(m.slots))), dapSlots ? topOf(dapSlots) : 0x7fff);
+    for (let s = 1; s <= top; s++) { // (the first free slot of the head module some module may take)
+      if (s in sc.slots || fixed.some(m => inList(m.fixed, s)) || dapSlots && !inList(dapSlots, s)) continue;
+      const m = cat.modules.find(m => allowedIn(m.slots, s));
+      if (m) { sc.slots[s] = m.name; return renderConfig(); }
+    }
+    alert("No free slot takes a module.");
+  };
+  del.onclick = () => { cfg.stations.splice(index, 1); renderConfig(); };
+  acts.append(add, del);
+  box.append(acts, el("div", "note", `${cat.station} · ${cat.vendor} · ${cat.order} · ${cat.modules.length} modules`));
+  return box;
+}
+if (location.hash === "#configure") document.querySelector('[data-tab="cfg"]').click(); // (after every binding above)
+
+// About: the version, the license, the components with theirs (the texts: the manual's Licenses page)
+const showAbout = async () => {
+  const d = document.getElementById("about"), a = await api("GET", "/api/about");
+  const h = el("h2", null, `${a.name} ${a.version}`); h.id = "about-title";
+  const lic = el("a", null, `${a.license} License`); lic.href = "/manual/licenses.html"; lic.target = "_blank";
+  const p = el("p", null, `${a.copyright} · `); p.append(lic);
+  const src = el("a", null, a.source); src.href = a.source; src.target = "_blank";
+  const t = el("table"), head = el("tr");
+  head.append(el("th", null, "Component"), el("th", null, "Version"), el("th", null, "License"));
+  t.append(head);
+  for (const c of a.components) { const r = el("tr"); r.append(el("td", null, c.name), el("td", null, c.version || "–"), el("td", null, c.license)); t.append(r); }
+  const texts = el("a", null, "The license texts"); texts.href = "/manual/licenses.html"; texts.target = "_blank";
+  const close = el("button", null, "Close"); close.onclick = () => d.close(); close.autofocus = true;
+  const acts = el("div", "actions"); acts.append(close);
+  const more = el("p"); more.append(texts, " · source code: ", src);
+  d.replaceChildren(h, p, el("p", "note warn", a.notice), t, more, acts);
+  d.showModal();
+};
+document.getElementById("about-link").onclick = (e) => { e.preventDefault(); void showAbout(); };
+document.getElementById("about").addEventListener("close", () => { if (location.hash === "#about") history.replaceState(null, "", location.pathname); });
+if (location.hash === "#about") void showAbout(); // (the tray's About)
+</script>
+</body>
+</html>

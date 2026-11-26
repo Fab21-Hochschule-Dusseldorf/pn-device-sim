@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+	<title>pn-device-sim</title>
+	<license file="notice.txt" mime-type="text/plain"/>
+	<options customize="never" require-scripts="true" hostArchitectures="arm64,x86_64"/>
+	<domains enable_localSystem="true"/>
+	<choices-outline><line choice="default"/></choices-outline>
+	<choice id="default" title="pn-device-sim"><pkg-ref id="io.github.fab21-hochschule-dusseldorf.pn-device-sim"/></choice>
+	<pkg-ref id="io.github.fab21-hochschule-dusseldorf.pn-device-sim" version="@VERSION@">pn-device-sim.pkg</pkg-ref>
+</installer-gui-script>

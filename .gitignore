@@ -1,0 +1,5 @@
+pn-device-sim
+*.pcap
+dist/
+packaging/icons/app.iconset/
+.DS_Store

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key><string>io.github.fab21-hochschule-dusseldorf.pn-device-sim.bpf</string>
+	<key>ProgramArguments</key>
+	<array><string>/Library/Application Support/pn-device-sim/bpf.sh</string></array>
+	<key>RunAtLoad</key><true/>
+</dict>
+</plist>

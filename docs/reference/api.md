@@ -1,0 +1,59 @@
+# REST API
+
+The API is at the page's address (`http://127.0.0.1:8099` by default). Bodies are JSON. `{name}`
+is a station's name. A request the tool refuses answers 4xx with the reason as text.
+
+## About
+
+| | |
+|---|---|
+| `GET /api/about` | what it is: `{name, version, license, copyright, notice, source, components}`, each component `{name, version, license}` (the texts: [Licenses](../licenses.md)) |
+
+## Rig
+
+| | |
+|---|---|
+| `GET /api/config` | the rig: `{config, path, error, gen}`. `error` says why it does not run, `gen` counts the rigs applied |
+| `PUT /api/config` | apply a rig (body as in the [rig file](rig.md)). 422 with the reason when it does not run (it is kept all the same). The answer's header `X-Rig-Gen` is the new rig's number. With the header `X-Rig-Expect: N` it applies only over rig number N, else 409 |
+| `POST /api/config/save[?path=FILE]` | write the rig to its file, or to `FILE`, which becomes its file. `X-Rig-Expect` as above |
+| `GET /api/interfaces` | the network interfaces and the raw Ethernet backend |
+
+## GSDML files
+
+| | |
+|---|---|
+| `GET /api/gsdml` | the GSDML files of the library and of the rig |
+| `POST /api/gsdml?name=FILE` | upload a GSDML file (`.xml`), or a `.zip` with them (its `.xml` files only, all or none) |
+| `GET /api/gsdml/daps?file=FILE` | a file's head modules: `[{id, name, slots}]` |
+| `GET /api/gsdml/catalog?file=FILE&dap=ID` | a head module's identity, ports and modules: `{station, vendor, order, ports, modules: [{name, ident, slots, in, out}]}` |
+
+## Stations
+
+| | |
+|---|---|
+| `GET /api/stations` | the running stations: identity and plugged slots, each submodule's data items (direction, type, text, byte offset, size, bits) |
+| `GET /api/stations/{name}/state` | `{conn, lost, notice, mac, name, ip, in, out, records, channels, diagnoses}`, see below |
+| `POST /api/stations/{name}/inputs` | set input bytes: `{slot, subslot, offset, data}` (hex at a byte offset), or one bit: `{slot, subslot, offset, size, bit, on}`; or a list of them, all or none |
+| `GET /api/stations/{name}/parameters` | each plugged submodule's parameter records: whether the PLC `written` them (else the file's defaults), the bytes, each parameter's name, menu, value and the value's text |
+| `GET /api/stations/{name}/channels` | the [channels](channels.md) with their values |
+| `POST /api/stations/{name}/channels` | set input channels by ID: `{"3.1.in.0": {"physical": 12}, "3.1.in.1": {"normalized": 0.5}, "3.1.in.2": {"raw": 13824}, "1.1.in.2": {"on": true}}`; all or none |
+| `GET /api/stations/{name}/diagnoses` | the faults the station reports: `[{channel, slot, subslot, number, fault}]` |
+| `POST /api/stations/{name}/diagnoses` | raise (`"on": true`) or clear a channel's fault: `{"channel": "3.1.in.0", "fault": "wire break", "on": true}`. 502 when the PLC did not acknowledge the alarm (the station keeps the change) |
+| `POST /api/stations/{name}/alarms` | send a process alarm: `{"slot": 3, "subslot": 1, "usi": 1, "data": "0102"}` (`usi` and `data`, hex, are the optional alarm item). 409 when no PLC is connected, 502 when it did not acknowledge |
+| `GET /api/faults` | the faults there are, by name (see [Faults](faults.md)) |
+| `GET /api/events` | server-sent events, see [Events](events.md) |
+
+## A station's state
+
+| Field | |
+|---|---|
+| `conn` | the PLC's connection: `state` (`None`, `Parameterizing`, `ApplicationReadyPending`, `Data`, `Closed`), `controller`, `cycleMs`, and `timing`: `sendClockMs`, `reductionRatio`, `cycleMs`, `watchdogFactor`, `dataHoldFactor`, `dataHoldMs` |
+| `lost` | the last abnormal end of the connection: `at`, `reason`, `measure`, `count`, `first` |
+| `notice` | what the station refused the PLC, for example an address |
+| `mac`, `name`, `ip` | the station's addresses and its current device name |
+| `in` | the inputs as hex by `"slot.subslot"` |
+| `out` | the outputs by `"slot.subslot"`: `{data, good}`; `good` is the PLC's provider status |
+| `records` | the parameter records the PLC wrote, as hex by `"slot.subslot.index"` |
+| `channels` | the [channels](channels.md) |
+| `diagnoses` | the faults the station reports |
+| `signal` | the last DCP Signal (an engineering tool's *flash LED*), in Unix milliseconds |

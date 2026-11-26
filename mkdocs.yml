@@ -1,0 +1,61 @@
+site_name: pn-device-sim manual
+site_description: Simulated PROFINET IO devices from GSDML files
+docs_dir: docs
+site_dir: manual
+use_directory_urls: false
+theme:
+  name: material
+  font: false # (no fonts from a third-party server: the manual works offline)
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle: { icon: material/brightness-4, name: Dark mode }
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle: { icon: material/brightness-7, name: Light mode }
+  features: [navigation.sections, navigation.top, search.highlight, content.code.copy]
+extra:
+  generator: false
+plugins:
+  - search:
+      lang: en
+markdown_extensions:
+  - admonition
+  - attr_list
+  - tables
+  - toc: { permalink: true }
+  - pymdownx.superfences
+  - pymdownx.details
+  - pymdownx.tabbed: { alternate_style: true }
+  - pymdownx.snippets: { base_path: ["."], check_paths: true }
+nav:
+  - Home: index.md
+  - Tutorials:
+      - Your first simulated station: tutorials/first-station.md
+      - Connect a soft PLC on the same computer: tutorials/connect-plc.md
+  - How-to guides:
+      - Install the app: how-to/install.md
+      - Run on a network interface: how-to/network.md
+      - Run several stations on one interface: how-to/several-stations.md
+      - Name a new device by DCP: how-to/name-by-dcp.md
+      - Drive a station from a script: how-to/scripting.md
+      - Change an analog channel's scaling: how-to/scaling.md
+      - Raise a channel fault or a process alarm: how-to/faults.md
+      - Stop connection losses: how-to/connection-losses.md
+      - Save, load and share a rig: how-to/rigs.md
+  - Reference:
+      - Command line: reference/cli.md
+      - Rig file: reference/rig.md
+      - REST API: reference/api.md
+      - Events: reference/events.md
+      - Channels and values: reference/channels.md
+      - Faults: reference/faults.md
+  - Explanation:
+      - How a simulated station works: explanation/station.md
+      - Parameters and channel meaning: explanation/parameters.md
+      - Addresses and names: explanation/addresses.md
+      - Timing and the data hold time: explanation/timing.md
+      - Limits: explanation/limits.md
+  - Licenses and notices: licenses.md
+exclude_docs: |
+  *.sh
