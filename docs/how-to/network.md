@@ -57,6 +57,16 @@ Give the station an address of its own (`dcp` or an address, see
 PLC's. pn-device-sim fills in the checksums that the computer leaves to its network card for
 such frames, so no adapter setting needs changing.
 
+!!! note "Windows: a virtual adapter, not the network card"
+    On Windows a network card does not hand the stations' answers back to its own computer:
+    they leave on the cable, and a switch never sends a frame back out of the port it came in
+    on. The PLC finds a station (DCP), but cannot read from it or connect to it (CODESYS shows
+    `RPC Aborted` for the station). Use a virtual adapter that hands such frames back to the
+    computer, for example VirtualBox's **Host-Only Ethernet Adapter** (it comes with VirtualBox;
+    no virtual machine needs to run): put the PLC's PROFINET interface and pn-device-sim on that
+    adapter, and the station's address in its subnet (by default `192.168.56.x`). In a virtual
+    machine under Parallels, its network card does this already.
+
 If the interface goes away under the stations (an adapter reset, a driver restart, the computer
 waking up), the page says so, and the stations start again as soon as the interface is back.
 
