@@ -1127,6 +1127,61 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#who-is-late-the-longest-gaps" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Who is late: the longest gaps
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#why-a-pc-is-late" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Why a PC is late
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-pn-device-sim-does-about-it-on-windows" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What pn-device-sim does about it on Windows
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-helps" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What helps
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#measure-your-setup" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Measure your setup
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -1246,6 +1301,61 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#who-is-late-the-longest-gaps" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Who is late: the longest gaps
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#why-a-pc-is-late" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Why a PC is late
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-pn-device-sim-does-about-it-on-windows" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What pn-device-sim does about it on Windows
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-helps" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What helps
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#measure-your-setup" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Measure your setup
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -1271,17 +1381,104 @@ PLC chooses it in the Connect:</p>
 <li>the <strong>send clock</strong>, a multiple of 31.25 µs (often 1 ms),</li>
 <li>the <strong>reduction ratio</strong>: data go out every n-th send clock.</li>
 </ul>
-<p>Send clock × reduction ratio is the <strong>cycle</strong> (the update time), for example 1 ms × 4 = 4 ms.</p>
+<p>Send clock × reduction ratio is the <strong>cycle</strong> (the update time), for example 1 ms × 4 = 4 ms.
+Every cycle the PLC sends the station its outputs, and the station sends the PLC its inputs: two
+streams of frames, one each way.</p>
 <h2 id="the-data-hold-time">The data hold time<a class="headerlink" href="#the-data-hold-time" title="Permanent link">&para;</a></h2>
-<p>Each side watches the other: when no valid data come for <strong>data hold factor</strong> cycles, it ends the
-connection ("consumer data hold timer expired"). With a cycle of 4 ms and a factor of 3, a gap of
-12 ms is enough.</p>
-<p>A PLC in a virtual machine, or on a PC with other work, does not always send to the
-millisecond: a send skipped now and then is normal there, and two in a row end a tight
-connection. The station then reports the loss with a measure: raise the reduction ratio or the
-data hold factor (<a href="../how-to/connection-losses.html">how</a>).</p>
-<p>A cycle faster than the PLC task that uses the data gains nothing: the task reads only every
-n-th value. Match the cycle to the task.</p>
+<p>Each side watches the stream it receives: when no valid frame comes for <strong>data hold factor</strong>
+cycles, it ends the connection. With a cycle of 4 ms and a factor of 3, a gap of 12 ms is enough.</p>
+<ul>
+<li>The station watches the PLC's outputs. When they stay away, the station ends the connection and
+  its card says "consumer data hold timer expired".</li>
+<li>The PLC watches the station's inputs. When they stay away, the PLC ends the connection and shows
+  the reason itself (in CODESYS, in the device's status and the log).</li>
+</ul>
+<p>The engineering tool calls the factor the <strong>watchdog factor</strong> (CODESYS) or sets a <strong>watchdog
+time</strong> (cycle × factor). The station's card shows what the PLC asked for, for example
+<code>cycle 4 ms (1 ms × 4), data hold 12 ms (× 3)</code>.</p>
+<h2 id="who-is-late-the-longest-gaps">Who is late: the longest gaps<a class="headerlink" href="#who-is-late-the-longest-gaps" title="Permanent link">&para;</a></h2>
+<p>On a real interface, the station measures both streams where the frames enter and leave
+pn-device-sim, and its card shows the longest gap since the connection started:</p>
+<div class="highlight"><pre><span></span><code>longest gap PLC → station 5.2 ms, station → PLC 4.3 ms
+</code></pre></div>
+<ul>
+<li><strong>PLC → station</strong> is the longest time between two of the PLC's output frames. It includes the
+  PLC's own delays, its computer's network stack, and the network.</li>
+<li><strong>station → PLC</strong> is the longest time between two of the station's input frames as
+  pn-device-sim sent them: its own delays.</li>
+</ul>
+<p>Both should stay near the cycle. The line turns red when one comes within three quarters of the
+data hold time. When the connection ends abnormally, the card keeps the gaps up to the end
+("longest gap until then"). Read them so:</p>
+<table>
+<thead>
+<tr>
+<th>What you see</th>
+<th>Who is late</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>PLC → station near or above the data hold time, the station ended the connection</td>
+<td>the PLC (or its computer)</td>
+</tr>
+<tr>
+<td>station → PLC well above the cycle</td>
+<td>pn-device-sim (or its computer)</td>
+</tr>
+<tr>
+<td>both small, and still "consumer data hold timer expired"</td>
+<td>frames lost on the way (network, adapter, driver)</td>
+</tr>
+<tr>
+<td>both small, and the PLC ends the connection</td>
+<td>the PLC receives late: its own scheduling</td>
+</tr>
+</tbody>
+</table>
+<p>The gaps are measured at the interface: what the operating system delays before a frame reaches
+pn-device-sim, or after pn-device-sim sends it, is not in them.</p>
+<h2 id="why-a-pc-is-late">Why a PC is late<a class="headerlink" href="#why-a-pc-is-late" title="Permanent link">&para;</a></h2>
+<p>Windows, macOS and Linux without a real-time kernel do not promise when a program runs: a
+program that waits for its next cycle runs when the operating system gets round to it. That is
+usually within a millisecond, but now and then it takes 10 to 30 ms, for example when</p>
+<ul>
+<li>another program takes the processor (an engineering tool compiling, a browser, a virus scan),</li>
+<li>the computer saves energy: lower clock rates, slower cores, coarse timers (Windows 11 does so
+  with programs that have no window),</li>
+<li>it runs in a virtual machine, whose processors the host computer schedules in turn.</li>
+</ul>
+<p>A soft PLC without a real-time extension (CODESYS Control Win, for example) has the same delays,
+and its delays end the connection just as pn-device-sim's would.</p>
+<h2 id="what-pn-device-sim-does-about-it-on-windows">What pn-device-sim does about it on Windows<a class="headerlink" href="#what-pn-device-sim-does-about-it-on-windows" title="Permanent link">&para;</a></h2>
+<ul>
+<li>It runs at <strong>high priority</strong>: other programs of normal priority wait for it.</li>
+<li>It asks Windows <strong>not to throttle</strong> it (no "efficiency mode", full clock rate) and for <strong>1 ms
+  timers</strong>.</li>
+<li>The thread that reads the network interface runs at <strong>time-critical</strong> priority, so that it
+  takes a frame as soon as it arrives.</li>
+</ul>
+<p>In Task Manager (<strong>Details</strong>), <code>pn-device-sim.exe</code> shows the priority <strong>High</strong>.</p>
+<h2 id="what-helps">What helps<a class="headerlink" href="#what-helps" title="Permanent link">&para;</a></h2>
+<ol>
+<li><strong>Give the connection room.</strong> In the PLC's configuration of the device, raise the reduction
+   ratio (the update time) to 8 or 16 ms and the watchdog factor so that the data hold time is
+   some 40 ms or more. A cycle faster than the PLC task that uses the data gains nothing: the task
+   reads only every n-th value. Match the cycle to the task.</li>
+<li><strong>Give the computer room.</strong> Close what you do not need, use the power plan for high
+   performance, and give a virtual machine processors of its own.</li>
+<li><strong>Use a real-time PLC runtime</strong> for cycles of a few milliseconds: one with a real-time
+   extension (CODESYS Control RTE, for example) or on Linux with a real-time kernel.</li>
+</ol>
+<h2 id="measure-your-setup">Measure your setup<a class="headerlink" href="#measure-your-setup" title="Permanent link">&para;</a></h2>
+<ol>
+<li>Connect the PLC with a generous timing (cycle 16 ms, data hold 48 ms or more).</li>
+<li>Let it run for some minutes, and do on the computer what you do in a lesson: compile and
+   download in the engineering tool, open a browser.</li>
+<li>Read the longest gaps on the station's card. The data hold time must be well above the larger
+   of the two; some 2 to 3 times the longest gap leaves room.</li>
+<li>Shorten the cycle step by step, and keep the data hold time above that.</li>
+</ol>
 
 
 

@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net"
 	"net/netip"
 	"os"
@@ -48,6 +49,15 @@ type connection struct {
 	Controller string  `json:"controller,omitempty"`
 	CycleMs    float64 `json:"cycleMs,omitempty"`
 	Timing     *timing `json:"timing,omitempty"`
+	Gaps       *gapsMs `json:"gaps,omitempty"` // since the connection started (on a real interface)
+}
+
+// gapsMs are the longest gaps between two cyclic frames of a connection, in milliseconds: the
+// PLC's outputs as they reached the station, the station's inputs as they left it. A gap near the
+// data hold time ends the connection; the side whose gap grew is the late one.
+type gapsMs struct {
+	PLC     float64 `json:"plc"`
+	Station float64 `json:"station"`
 }
 
 // timing is how often the PLC sends its outputs and how long the station waits for them, as the
@@ -77,6 +87,7 @@ type loss struct {
 	Measure string    `json:"measure,omitempty"`
 	Count   int       `json:"count"` // since First
 	First   time.Time `json:"first"`
+	Gaps    *gapsMs   `json:"gaps,omitempty"` // up to the end
 }
 
 // measure is what helps against a connection's abnormal end; "" for an end that is normal (the
@@ -113,6 +124,7 @@ type station struct {
 	overrides map[string]Scale
 	full      map[uint16]float64         // a module's full scale, by slot
 	own       bool                       // it has an address (and MAC) of its own, not the interface's
+	port      *vport                     // its port on a real interface (nil: the demo network), which measures the gaps
 	keep      func(func(*StationConfig)) // writes a permanent DCP Set into the rig (nil: nowhere)
 
 	mu      sync.Mutex
@@ -120,6 +132,7 @@ type station struct {
 	out     map[string]output
 	records map[string]string // the parameter records the PLC wrote, hex by "slot.subslot.index"
 	conn    connection
+	frames  [2]uint16 // the connection's cyclic FrameIDs: the PLC's outputs, the station's inputs
 	lost    *loss     // the last abnormal end of the PLC's connection
 	notice  string    // what the station refused the PLC (an address it cannot take)
 	signal  time.Time // the last DCP Signal: a real device flashes its LEDs then
@@ -139,6 +152,13 @@ type handler struct {
 
 func (h handler) StateChanged(ar device.ARInfo, from, to device.ARState) {
 	h.s.mu.Lock()
+	if from == device.ARStateNone && to != device.ARStateClosed && ar.OutputFrameID != 0 { // (a new connection, not a supervisor's)
+		h.s.frames = [2]uint16{ar.OutputFrameID, ar.InputFrameID}
+		if h.s.port != nil {
+			h.s.port.rx.reset(ar.OutputFrameID)
+			h.s.port.tx.reset(ar.InputFrameID)
+		}
+	}
 	h.s.conn = connection{State: to.String()}
 	if to == device.ARStateData {
 		h.s.notice = "" // (connected: what it refused is no longer in the way)
@@ -151,7 +171,7 @@ func (h handler) StateChanged(ar device.ARInfo, from, to device.ARState) {
 		h.s.conn.CycleMs = float64(ar.CycleNanos) / 1e6
 		h.s.conn.Timing = timingOf(ar)
 	} else if m, bad := measure(ar.CloseReason, timingOf(ar)); bad && from != device.ARStateNone {
-		l := loss{At: time.Now(), Reason: ar.CloseReason.String(), Measure: m, Count: 1}
+		l := loss{At: time.Now(), Reason: ar.CloseReason.String(), Measure: m, Count: 1, Gaps: h.s.gapsLocked()}
 		l.First = l.At
 		if h.s.lost != nil {
 			l.Count, l.First = h.s.lost.Count+1, h.s.lost.First
@@ -445,12 +465,24 @@ type State struct {
 	Signal    int64             `json:"signal,omitempty"` // the last DCP Signal, in Unix milliseconds: the page flashes the station's LED for 3 s
 }
 
+// gapsLocked are the connection's longest gaps so far (s.mu held); nil without a measurement.
+func (s *station) gapsLocked() *gapsMs {
+	if s.port == nil || s.frames[0] == 0 {
+		return nil
+	}
+	ms := func(d time.Duration) float64 { return math.Round(float64(d)/1e5) / 10 } // (0.1 ms)
+	return &gapsMs{ms(s.port.rx.longest(s.frames[0])), ms(s.port.tx.longest(s.frames[1]))}
+}
+
 func (s *station) state() State {
 	chans := s.layout()
 	diags := s.diagnoses(chans)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st := State{Diagnoses: diags, Conn: s.conn, Lost: s.lost, Notice: s.notice, Signal: unixMilli(s.signal), MAC: s.mac, Name: s.dev.StationName(), IP: addrString(s.dev.IP().Addr), In: map[string]string{}, Out: map[string]output{}, Records: map[string]string{}}
+	if st.Conn.Timing != nil {
+		st.Conn.Gaps = s.gapsLocked()
+	}
 	for k, b := range s.in {
 		st.In[k] = hex.EncodeToString(b)
 	}

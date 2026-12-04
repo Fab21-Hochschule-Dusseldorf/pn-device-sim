@@ -1467,11 +1467,11 @@ is a station's name. A request the tool refuses answers 4xx with the reason as t
 <tbody>
 <tr>
 <td><code>conn</code></td>
-<td>the PLC's connection: <code>state</code> (<code>None</code>, <code>Parameterizing</code>, <code>ApplicationReadyPending</code>, <code>Data</code>, <code>Closed</code>), <code>controller</code>, <code>cycleMs</code>, and <code>timing</code>: <code>sendClockMs</code>, <code>reductionRatio</code>, <code>cycleMs</code>, <code>watchdogFactor</code>, <code>dataHoldFactor</code>, <code>dataHoldMs</code></td>
+<td>the PLC's connection: <code>state</code> (<code>None</code>, <code>Parameterizing</code>, <code>ApplicationReadyPending</code>, <code>Data</code>, <code>Closed</code>), <code>controller</code>, <code>cycleMs</code>, and <code>timing</code>: <code>sendClockMs</code>, <code>reductionRatio</code>, <code>cycleMs</code>, <code>watchdogFactor</code>, <code>dataHoldFactor</code>, <code>dataHoldMs</code>; on a real interface <code>gaps</code>: the longest gap since the connection started between two cyclic frames, in ms, <code>plc</code> (the PLC's outputs as they reached the station) and <code>station</code> (its inputs as they left it), see <a href="../explanation/timing.html">Timing</a></td>
 </tr>
 <tr>
 <td><code>lost</code></td>
-<td>the last abnormal end of the connection: <code>at</code>, <code>reason</code>, <code>measure</code>, <code>count</code>, <code>first</code></td>
+<td>the last abnormal end of the connection: <code>at</code>, <code>reason</code>, <code>measure</code>, <code>count</code>, <code>first</code>, and <code>gaps</code> up to the end</td>
 </tr>
 <tr>
 <td><code>notice</code></td>

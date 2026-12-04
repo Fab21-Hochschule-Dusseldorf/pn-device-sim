@@ -12,6 +12,7 @@ import (
 	"log"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/otfabric/go-profinet"
 	"github.com/otfabric/go-profinet/ethernet"
@@ -44,6 +45,60 @@ type vport struct {
 	closed  chan struct{}
 	once    sync.Once
 	dropped atomic.Uint64 // frames its queue had no room for
+	rx, tx  gaps          // the cyclic frames it got (the PLC's outputs) and sent (its inputs)
+}
+
+// gaps keeps the longest gap between two cyclic real-time frames of a FrameID, where they enter
+// and leave the tool: how late the PLC's outputs came at most, and the station's own inputs.
+type gaps struct {
+	mu   sync.Mutex
+	last map[uint16]time.Time
+	max  map[uint16]time.Duration
+}
+
+func (g *gaps) note(f []byte, now time.Time) {
+	id, ok := cyclicID(f)
+	if !ok {
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.last == nil {
+		g.last, g.max = map[uint16]time.Time{}, map[uint16]time.Duration{}
+	}
+	if t, ok := g.last[id]; ok && now.Sub(t) > g.max[id] {
+		g.max[id] = now.Sub(t)
+	}
+	g.last[id] = now
+}
+
+// longest is the longest gap of id since its reset.
+func (g *gaps) longest(id uint16) time.Duration {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.max[id]
+}
+
+// reset starts id's measurement anew (a new connection: the gap to the last one's frames is none).
+func (g *gaps) reset(id uint16) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	delete(g.last, id)
+	delete(g.max, id)
+}
+
+// cyclicID is the FrameID of a cyclic real-time frame (0x8000-0xFBFF: RT_CLASS_2, RT_CLASS_1,
+// RT_CLASS_UDP), with or without a VLAN tag.
+func cyclicID(f []byte) (uint16, bool) {
+	i := 12
+	if len(f) >= 16 && binary.BigEndian.Uint16(f[12:14]) == 0x8100 {
+		i = 16
+	}
+	if len(f) < i+4 || binary.BigEndian.Uint16(f[i:i+2]) != 0x8892 {
+		return 0, false
+	}
+	id := binary.BigEndian.Uint16(f[i+2 : i+4])
+	return id, id >= 0x8000 && id <= 0xFBFF
 }
 
 // open gives a station a port with its own MAC address.
@@ -60,8 +115,13 @@ func (sh *shared) open(mac ethernet.MAC) (*vport, error) {
 	return v, nil
 }
 
+// raiseReader runs first on the interface's reader goroutine: on Windows it gives the reader a
+// thread of its own at time-critical priority, so that it takes a frame as soon as it arrives.
+var raiseReader = func() {}
+
 func (sh *shared) run() {
 	defer close(sh.done)
+	raiseReader()
 	buf := make([]byte, sh.port.MTU()+ethernet.HeaderLen+ethernet.VLANTagLen+64)
 	for {
 		n, err := sh.port.ReadFrame(context.Background(), buf)
@@ -80,11 +140,17 @@ func (sh *shared) run() {
 		if n < 14 {
 			continue
 		}
-		var dst ethernet.MAC
+		now := time.Now()
+		var dst, src ethernet.MAC
 		copy(dst[:], buf[:6])
+		copy(src[:], buf[6:12])
 		group := dst[0]&1 == 1 // (multicast and broadcast)
 		var f []byte           // (one copy for all the stations it is for: a port's reader copies it out)
 		sh.mu.Lock()
+		if sh.sentHere(src) {
+			sh.mu.Unlock()
+			continue
+		}
 		for _, v := range sh.vports {
 			if !group && v.mac != dst {
 				continue
@@ -94,6 +160,9 @@ func (sh *shared) run() {
 				if !group && ethernet.MAC(f[6:12]) == sh.port.HardwareAddr() {
 					sealChecksums(f) // (the computer's own stack sent it: see sealChecksums)
 				}
+			}
+			if !group {
+				v.rx.note(f, now)
 			}
 			select {
 			case v.in <- f:
@@ -105,6 +174,22 @@ func (sh *shared) run() {
 		}
 		sh.mu.Unlock()
 	}
+}
+
+// sentHere tells whether a station sent a frame from src (sh.mu held). Some interfaces hand their
+// reader the frames sent through them (Npcap does): no station takes its own frame or a sibling's
+// (a station would see itself or a sibling as its LLDP neighbour). The interface's own MAC is not
+// a station's here: the computer's own frames carry it, and a PLC on the computer sends them.
+func (sh *shared) sentHere(src ethernet.MAC) bool {
+	if src == sh.port.HardwareAddr() {
+		return false
+	}
+	for _, v := range sh.vports {
+		if v.mac == src {
+			return true
+		}
+	}
+	return false
 }
 
 // Close closes the interface; its stations' ports end with it.
@@ -132,6 +217,7 @@ func (v *vport) WriteFrame(ctx context.Context, p []byte) error {
 		return fmt.Errorf("station port %s: %w", v.mac, profinet.ErrClosed)
 	default:
 	}
+	v.tx.note(p, time.Now())
 	return v.sh.port.WriteFrame(ctx, p)
 }
 

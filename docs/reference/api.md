@@ -47,8 +47,8 @@ is a station's name. A request the tool refuses answers 4xx with the reason as t
 
 | Field | |
 |---|---|
-| `conn` | the PLC's connection: `state` (`None`, `Parameterizing`, `ApplicationReadyPending`, `Data`, `Closed`), `controller`, `cycleMs`, and `timing`: `sendClockMs`, `reductionRatio`, `cycleMs`, `watchdogFactor`, `dataHoldFactor`, `dataHoldMs` |
-| `lost` | the last abnormal end of the connection: `at`, `reason`, `measure`, `count`, `first` |
+| `conn` | the PLC's connection: `state` (`None`, `Parameterizing`, `ApplicationReadyPending`, `Data`, `Closed`), `controller`, `cycleMs`, and `timing`: `sendClockMs`, `reductionRatio`, `cycleMs`, `watchdogFactor`, `dataHoldFactor`, `dataHoldMs`; on a real interface `gaps`: the longest gap since the connection started between two cyclic frames, in ms, `plc` (the PLC's outputs as they reached the station) and `station` (its inputs as they left it), see [Timing](../explanation/timing.md) |
+| `lost` | the last abnormal end of the connection: `at`, `reason`, `measure`, `count`, `first`, and `gaps` up to the end |
 | `notice` | what the station refused the PLC, for example an address |
 | `mac`, `name`, `ip` | the station's addresses and its current device name |
 | `in` | the inputs as hex by `"slot.subslot"` |

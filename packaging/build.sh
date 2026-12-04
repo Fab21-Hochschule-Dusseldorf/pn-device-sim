@@ -4,7 +4,7 @@
 # line tools, Go and NSIS (makensis), e.g. nix shell nixpkgs#go nixpkgs#nsis -c packaging/build.sh
 set -eu
 cd "$(dirname "$0")/.."
-VERSION=${VERSION:-0.1.4}
+VERSION=${VERSION:-0.1.5}
 work=dist/work
 rm -rf dist && mkdir -p "$work"
 ld="-s -w -X main.trayDefault=1 -X main.release=$VERSION"

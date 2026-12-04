@@ -128,7 +128,7 @@ for (const b of document.querySelectorAll(".tabs button")) b.onclick = () => {
 };
 
 // ---- stations: their racks, updated from the event stream ----
-let gen = -1, updates = {}, panels = {}, last = {}; // by station name: update functions, the parameter panel, the last state
+let gen = -1, runs = -1, updates = {}, panels = {}, last = {}; // by station name: update functions, the parameter panel, the last state
 
 async function showStations() {
   const run = document.getElementById("run");
@@ -157,8 +157,8 @@ function head(st, up, dapView) {
   c.append(el("div", "slot", "slot 0"), title);
   const s = el("div", "state"), led = el("div", "led none"), txt = el("span", null, "no connection");
   s.append(led, txt);
-  const name = el("div", "kv"), ip = el("div", "kv"), mac = el("div", "kv"), ctrl = el("div", "kv"), tim = el("div", "kv"), notice = el("div", "kv err"), lost = el("div", "lost");
-  c.append(s, name, ip, mac, ctrl, tim, notice, lost);
+  const name = el("div", "kv"), ip = el("div", "kv"), mac = el("div", "kv"), ctrl = el("div", "kv"), tim = el("div", "kv"), gap = el("div", "kv"), notice = el("div", "kv err"), lost = el("div", "lost");
+  c.append(s, name, ip, mac, ctrl, tim, gap, notice, lost);
   if (dapView) c.append(...ioBoxes(st.name, dapView, up));
   let flashed = 0, flashUntil = 0; // (the last DCP Signal flashed, and until when)
   up.push(d => {
@@ -176,11 +176,15 @@ function head(st, up, dapView) {
     const t = d.conn.timing; // (as the PLC asked for it: it sends every cycle, the station waits data hold)
     tim.textContent = t ? `cycle ${t.cycleMs} ms (${t.sendClockMs} ms × ${t.reductionRatio}), data hold ${t.dataHoldMs} ms (× ${t.dataHoldFactor})`
       : d.conn.cycleMs ? `cycle ${d.conn.cycleMs} ms` : "";
+    const g = d.conn.gaps, gaps = g => `PLC → station ${g.plc} ms, station → PLC ${g.station} ms`; // (the longest since the connection started)
+    gap.textContent = g ? "longest gap " + gaps(g) : "";
+    gap.className = "kv" + (g && t && Math.max(g.plc, g.station) >= 0.75 * t.dataHoldMs ? " err" : ""); // (near the data hold time)
     const l = d.lost, time = s => new Date(s).toLocaleTimeString();
     const more = Object.assign(el("a", "measure", "More in the manual"), { href: "/manual/how-to/connection-losses.html", target: "_blank" });
     lost.hidden = !l;
     if (l) lost.replaceChildren(el("b", null, `connection lost ${time(l.at)}` + (l.count > 1 ? `, ${l.count}× since ${time(l.first)}` : "")),
-      el("div", "why", l.reason), ...(l.measure ? [el("div", "measure", "Recommended: " + l.measure)] : []), more);
+      el("div", "why", l.reason), ...(l.gaps ? [el("div", "why", "longest gap until then " + gaps(l.gaps))] : []),
+      ...(l.measure ? [el("div", "measure", "Recommended: " + l.measure)] : []), more);
     notice.textContent = d.notice || "";
   });
   return c;
@@ -383,8 +387,8 @@ function alarmForm(station, slot, subslots) {
 new EventSource("api/events").onmessage = async e => {
   const ev = JSON.parse(e.data);
   document.getElementById("err").textContent = ev.error || "";
-  if (ev.gen !== gen) {
-    gen = ev.gen; await showStations();
+  if (ev.gen !== gen || ev.runs !== runs) { // (runs: the same rig started again)
+    gen = ev.gen; runs = ev.runs; await showStations();
     const m = location.hash.match(/^#params=(.+)\/(\d+)$/); // (a link to a module's parameters)
     if (m && panels[decodeURIComponent(m[1])]) toggleParams(decodeURIComponent(m[1]), +m[2]);
   }
