@@ -1280,6 +1280,12 @@ device, raise</p>
 <li>the <strong>watchdog factor</strong> (data hold factor), so that the data hold time is some 40 ms or more.</li>
 </ul>
 <p>Download the change. The card shows the new timing at the next connection.</p>
+<p>On a real interface the card also shows the <strong>longest gaps</strong> between the cyclic frames, both ways,
+and keeps them when a connection is lost: they tell whether the PLC or the station was late (see
+<a href="../explanation/timing.html#who-is-late-the-longest-gaps">Timing and the data hold time</a>).</p>
+<p>On Windows, pn-device-sim runs at high priority and asks Windows not to throttle it (Windows 11
+slows down programs without a window). A soft PLC without a real-time extension on the same
+computer still depends on Windows' scheduling: give it the timing above.</p>
 <h2 id="other-reasons">Other reasons<a class="headerlink" href="#other-reasons" title="Permanent link">&para;</a></h2>
 <table>
 <thead>

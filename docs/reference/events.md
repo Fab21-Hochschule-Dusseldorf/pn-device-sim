@@ -5,11 +5,12 @@
 `GET /api/events` is a stream of server-sent events. Each event is the whole picture, as JSON:
 
 ```json
-{ "gen": 3, "error": "", "stations": { "rio-1": { "conn": { "state": "Data" }, "in": {}, "out": {} } } }
+{ "gen": 3, "runs": 5, "error": "", "stations": { "rio-1": { "conn": { "state": "Data" }, "in": {}, "out": {} } } }
 ```
 
 `stations` holds each station's [state](api.md#a-stations-state). An event comes on every change,
-at most every 50 ms. A new `gen` means a new rig.
+at most every 50 ms. A new `gen` means a new rig. A new `runs` alone means the same rig started
+again: its interface was not ready or went away, and the stations are tried again every 3 s.
 
 ## Standard output
 

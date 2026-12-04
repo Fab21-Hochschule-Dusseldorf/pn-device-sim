@@ -126,7 +126,7 @@ func tool(cmd string, args []string) {
 		for _, i := range ifs {
 			fmt.Printf("%-12s %s up=%v %v\n", i.Name, i.MAC, i.Up, i.Addrs)
 			if i.Up { // (whether the tool may send and receive frames there: driver, rights)
-				if p, err := openPort(i.Name, false); err != nil {
+				if p, err := openPort(i.Name, true); err != nil { // (promiscuous, as a station of its own needs)
 					fmt.Printf("%-12s raw Ethernet: %v\n", "", err)
 				} else {
 					p.Close()

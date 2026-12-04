@@ -20,6 +20,14 @@ device, raise
 
 Download the change. The card shows the new timing at the next connection.
 
+On a real interface the card also shows the **longest gaps** between the cyclic frames, both ways,
+and keeps them when a connection is lost: they tell whether the PLC or the station was late (see
+[Timing and the data hold time](../explanation/timing.md#who-is-late-the-longest-gaps)).
+
+On Windows, pn-device-sim runs at high priority and asks Windows not to throttle it (Windows 11
+slows down programs without a window). A soft PLC without a real-time extension on the same
+computer still depends on Windows' scheduling: give it the timing above.
+
 ## Other reasons
 
 | Reason | What helps |

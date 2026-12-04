@@ -92,7 +92,7 @@ type rig struct {
 	stop     func()
 	err      string // why the configuration does not run
 	gen      uint64 // counts the configurations applied (the page reloads its layout on a new one)
-	runs     uint64 // counts the rigs started (gen also counts a station's DCP Set kept in the rig)
+	runs     uint64 // counts the rigs started (gen also counts a station's DCP Set kept in the rig, not a start again)
 }
 
 // resolve makes a GSDML path of the configuration absolute.
@@ -154,7 +154,11 @@ var errStale = errors.New("the rig was changed since")
 
 // applyGen is apply, telling the number the rig got. With expect >= 0 it applies only over the rig
 // of that number (else errStale and the current number).
-func (r *rig) applyGen(c Config, expect int64) (uint64, error) {
+func (r *rig) applyGen(c Config, expect int64) (uint64, error) { return r.start(c, expect, true) }
+
+// start is applyGen. A rig started again as it was (fresh false: after its interface failed)
+// keeps its number: a page's draft of it is not stale for that, only runs counts the start.
+func (r *rig) start(c Config, expect int64, fresh bool) (uint64, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if expect >= 0 && uint64(expect) != r.gen {
@@ -165,16 +169,25 @@ func (r *rig) applyGen(c Config, expect int64) (uint64, error) {
 		r.stop = nil
 	}
 	r.cfg, r.stations, r.err = c, nil, ""
-	r.gen++
+	if fresh {
+		r.gen++
+	}
 	r.runs++
 	defer changed()
 	err := r.run(c)
 	if err != nil {
 		r.err = err.Error()
 		emit(map[string]any{"event": "error", "error": r.err})
+		if errors.Is(err, errRetrying) {
+			go r.retry(r.runs)
+		}
 	}
 	return r.gen, err
 }
+
+// errRetrying marks a rig whose interface is not ready (not there yet, no address yet: an adapter
+// that comes up after the app, at logon): it is applied again every retryLost.
+var errRetrying = errors.New("trying again")
 
 // recover runs the rig c again after its interface ended under it (an adapter reset, a driver
 // restart, a computer waking up): every 3 s until it runs, or another rig is applied.
@@ -188,6 +201,11 @@ func (r *rig) recover(run uint64, cause error) {
 	r.mu.Unlock()
 	changed()
 	emit(map[string]any{"event": "error", "error": r.err})
+	r.retry(run)
+}
+
+// retry applies the rig of run again every retryLost until it runs, or another rig is applied.
+func (r *rig) retry(run uint64) {
 	for {
 		time.Sleep(retryLost)
 		r.mu.Lock()
@@ -197,8 +215,8 @@ func (r *rig) recover(run uint64, cause error) {
 		}
 		c, gen := r.cfg, r.gen
 		r.mu.Unlock()
-		_, err := r.applyGen(c, int64(gen))
-		if err == nil || errors.Is(err, errStale) {
+		_, err := r.start(c, int64(gen), false)
+		if err == nil || errors.Is(err, errStale) || errors.Is(err, errRetrying) { // (errRetrying: that attempt retries)
 			return
 		}
 		r.mu.Lock()
@@ -298,7 +316,7 @@ func (r *rig) run(c Config) error {
 	}
 	port, err := openPort(c.Interface, own > 0)
 	if err != nil {
-		return fail(fmt.Errorf("interface %s: %w", c.Interface, err))
+		return fail(fmt.Errorf("interface %s: %w (%w)", c.Interface, err, errRetrying))
 	}
 	sh := newShared(port, func(err error) { r.recover(run, err) })
 	closers = append(closers, func() { _ = sh.Close() })
@@ -319,7 +337,7 @@ func (r *rig) run(c Config) error {
 				return fail(fmt.Errorf("station %q: a MAC of its own goes with an address of its own (\"ip\": \"dcp\" or an address)", sc.key))
 			}
 			if !hasAddr(suite.Addr) {
-				return fail(fmt.Errorf("interface %s has no IPv4 address for station %q to answer at: give it an \"ip\" of its own", c.Interface, sc.key))
+				return fail(fmt.Errorf("interface %s has no IPv4 address for station %q to answer at: give it an \"ip\" of its own (%w)", c.Interface, sc.key, errRetrying))
 			}
 		} else {
 			if p.mac, err = stationMAC(sc.MAC, port.HardwareAddr(), sc.key); err != nil {
@@ -360,6 +378,9 @@ func (r *rig) run(c Config) error {
 		if err != nil {
 			return fail(err)
 		}
+		s.mu.Lock()
+		s.port = vp
+		s.mu.Unlock()
 		closers = append(closers, func() { _ = s.dev.Close() })
 		r.stations = append(r.stations, s)
 		emit(map[string]any{"event": "ready", "station": s.name, "type": s.m.Identity.TypeOfStation, "mac": mac.String(), "ip": s.dev.IP().String(), "interface": c.Interface})

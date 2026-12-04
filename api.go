@@ -461,7 +461,8 @@ func (a *api) setInputs(w http.ResponseWriter, q *http.Request) {
 }
 
 // events streams the rig's state (server-sent events) whenever it changes, at most every 50 ms:
-// {"gen": the configuration's number, "error": why it does not run, "stations": {name: State}}.
+// {"gen": the configuration's number, "runs": the rigs started, "error": why it does not run,
+// "stations": {name: State}}.
 func (a *api) events(w http.ResponseWriter, q *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-store")
@@ -473,7 +474,7 @@ func (a *api) events(w http.ResponseWriter, q *http.Request) {
 		if v := version.Load(); v != last {
 			last = v
 			a.r.mu.Lock()
-			ev := map[string]any{"gen": a.r.gen, "error": a.r.err}
+			ev := map[string]any{"gen": a.r.gen, "runs": a.r.runs, "error": a.r.err}
 			running := a.r.stations
 			a.r.mu.Unlock()
 			sts := map[string]State{}
@@ -484,7 +485,7 @@ func (a *api) events(w http.ResponseWriter, q *http.Request) {
 			b, err := json.Marshal(ev)
 			if err != nil {
 				log.Printf("event stream: %v", err)
-				b, _ = json.Marshal(map[string]any{"gen": ev["gen"], "error": "the state cannot be shown: " + err.Error(), "stations": map[string]State{}})
+				b, _ = json.Marshal(map[string]any{"gen": ev["gen"], "runs": ev["runs"], "error": "the state cannot be shown: " + err.Error(), "stations": map[string]State{}})
 			}
 			if _, err := fmt.Fprintf(w, "data: %s\n\n", b); err != nil {
 				return

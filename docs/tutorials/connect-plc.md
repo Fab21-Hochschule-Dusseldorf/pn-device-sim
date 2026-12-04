@@ -20,7 +20,9 @@ pn-device-sim ifaces
 ```
 
 Each interface that is up shows whether pn-device-sim can send and receive frames there
-(`raw Ethernet: ok`). Take the one the PLC runtime uses, for example `Ethernet` or `en0`.
+(`raw Ethernet: ok`). Take the one the PLC runtime uses, for example `Ethernet` or `en0`. On
+Windows, take a virtual adapter for both, not the network card (see
+[Next to a soft PLC on the same computer](../how-to/network.md#next-to-a-soft-plc-on-the-same-computer-the-intended-setup)).
 
 ## 2. Move the station to the interface
 

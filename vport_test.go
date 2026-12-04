@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"errors"
 	"net/netip"
 	"path/filepath"
 	"strings"
@@ -150,6 +151,10 @@ func TestStationsShareAnInterface(t *testing.T) {
 			}
 		}
 	}
+	// the station measures the longest gaps of the cyclic frames, both ways, from the connection on
+	if g := ra.state().Conn.Gaps; g == nil || g.PLC <= 0 || g.Station <= 0 || g.PLC > 10*tm.DataHoldMs || g.Station > 10*tm.DataHoldMs {
+		t.Fatalf("gaps %+v (data hold %g ms)", g, tm.DataHoldMs)
+	}
 	// a fault raised on a channel reaches the PLC as a diagnosis alarm, and its clearing too
 	if err := ra.diagnose(ctx, DiagRequest{Channel: "3.1.in.1", Fault: "wire break", On: true}); err != nil {
 		t.Fatal(err)
@@ -227,8 +232,9 @@ func TestSealChecksums(t *testing.T) {
 	}
 }
 
-// An interface that goes away under the stations (an adapter reset) is reported, and the rig
-// starts again on the interface opened anew.
+// An interface not ready when the rig starts (an adapter that comes up after the app), or one that
+// goes away under the stations (an adapter reset), is reported, and the rig starts again on the
+// interface opened anew. It keeps its number meanwhile: a page's draft of it does not go stale.
 func TestLostInterface(t *testing.T) {
 	dir := t.TempDir()
 	vendorFile(t, dir)
@@ -239,11 +245,16 @@ func TestLostInterface(t *testing.T) {
 	retryLost = 50 * time.Millisecond
 	var mu sync.Mutex
 	var opened []l2.Port
+	notYet := true
 	openPort = func(string, bool) (l2.Port, error) {
-		p, err := network.NewEndpoint(vnet.EndpointConfig{MAC: ethernet.MAC{0x02, 0, 0, 0, 0, byte(0xA0 + len(opened))}, Promiscuous: true})
 		mu.Lock()
+		defer mu.Unlock()
+		if notYet {
+			notYet = false
+			return nil, errors.New("no such network interface")
+		}
+		p, err := network.NewEndpoint(vnet.EndpointConfig{MAC: ethernet.MAC{0x02, 0, 0, 0, 0, byte(0xA0 + len(opened))}, Promiscuous: true})
 		opened = append(opened, p)
-		mu.Unlock()
 		return p, err
 	}
 	ifaceAddr = func(string) dcp.IPSuite { return dcp.IPSuite{} }
@@ -251,23 +262,82 @@ func TestLostInterface(t *testing.T) {
 	r.setPath(filepath.Join(dir, "rig.json"))
 	defer r.apply(Config{})
 	c := Config{Interface: "nic0", Stations: []StationConfig{{Name: "rio-a", IP: "192.168.0.21/24", GSDML: "GSDML-test.xml", Slots: map[string]string{"1": "DI 8"}}}}
-	if err := r.apply(c); err != nil {
-		t.Fatal(err)
+	if err := r.apply(c); !errors.Is(err, errRetrying) {
+		t.Fatalf("an interface not ready: %v", err)
 	}
+	r.mu.Lock()
+	gen := r.gen
+	r.mu.Unlock()
+	wait := func(what string, ok func(e string, opened int, running bool) bool) {
+		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			mu.Lock()
+			n := len(opened)
+			mu.Unlock()
+			r.mu.Lock()
+			e, running := r.err, len(r.stations) == 1
+			r.mu.Unlock()
+			if ok(e, n, running) {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: opened %d, error %q, running %v", what, n, e, running)
+			}
+		}
+	}
+	wait("started once ready", func(e string, n int, running bool) bool { return n == 1 && e == "" && running })
 	mu.Lock()
 	opened[0].Close() // (the interface goes away under the rig)
 	mu.Unlock()
 	reported := false
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		r.mu.Lock()
-		e, n, running := r.err, len(opened), len(r.stations) == 1
-		r.mu.Unlock()
+	wait("started again", func(e string, n int, running bool) bool {
 		reported = reported || strings.Contains(e, "went away")
-		if reported && n >= 2 && e == "" && running {
-			break
+		return reported && n >= 2 && e == "" && running
+	})
+	if r.mu.Lock(); r.gen != gen {
+		t.Errorf("the rig's number went from %d to %d by starting again", gen, r.gen)
+	}
+	r.mu.Unlock()
+}
+
+// A frame a station sent comes back on some interfaces (Npcap hands its reader the frames sent
+// through it): no station takes it, neither the sender nor a sibling. The computer's own frames
+// (the interface's MAC) still reach the stations.
+func TestOwnFramesDropped(t *testing.T) {
+	network := vnet.New(1)
+	defer network.Close()
+	nic := ethernet.MAC{0x02, 0, 0, 0, 0, 0xAA}
+	port, err := network.NewEndpoint(vnet.EndpointConfig{MAC: nic, Promiscuous: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sh := newShared(port, nil)
+	defer sh.Close()
+	a, _ := sh.open(ethernet.MAC{0x02, 0, 0, 0, 0, 0xA1})
+	b, _ := sh.open(ethernet.MAC{0x02, 0, 0, 0, 0, 0xB1})
+	wire, err := network.NewEndpoint(vnet.EndpointConfig{MAC: ethernet.MAC{0x02, 0, 0, 0, 0, 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer wire.Close()
+	lldp := func(src ethernet.MAC) []byte {
+		f := make([]byte, 60)
+		copy(f, []byte{0x01, 0x80, 0xC2, 0, 0, 0x0E})
+		copy(f[6:], src[:])
+		f[12], f[13] = 0x88, 0xCC
+		return f
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	for _, src := range []ethernet.MAC{a.mac, b.mac, nic} { // (a's and b's own, then the computer's)
+		if err := wire.WriteFrame(ctx, lldp(src)); err != nil {
+			t.Fatal(err)
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("reported %v, opened %d, error %q, running %v", reported, n, e, running)
+	}
+	for _, v := range []*vport{a, b} {
+		buf := make([]byte, 1514)
+		n, err := v.ReadFrame(ctx, buf)
+		if err != nil || n < 12 || ethernet.MAC(buf[6:12]) != nic {
+			t.Fatalf("station %s took a frame from %s (%v), want the computer's only", v.mac, ethernet.MAC(buf[6:12]), err)
 		}
 	}
 }
@@ -359,4 +429,39 @@ func TestDCPSetKept(t *testing.T) {
 		t.Fatal(err)
 	}
 	kept(StationConfig{Name: "", IP: "dcp", MAC: mac.String()})
+}
+
+// A cyclic frame's FrameID, with and without a VLAN tag; no other frame counts. The longest gap
+// is kept by FrameID and starts anew on a reset.
+func TestGaps(t *testing.T) {
+	rt := func(tag bool, id uint16) []byte {
+		f := make([]byte, 12, 64)
+		if tag {
+			f = append(f, 0x81, 0x00, 0xC0, 0x00) // (priority 6, VLAN 0)
+		}
+		return append(f, 0x88, 0x92, byte(id>>8), byte(id), 0, 0)
+	}
+	for _, c := range []struct {
+		f  []byte
+		id uint16
+		ok bool
+	}{{rt(false, 0xC001), 0xC001, true}, {rt(true, 0x8000), 0x8000, true}, {rt(false, 0xFE01), 0, false}, {rt(false, 0x0100), 0, false}, {make([]byte, 60), 0, false}} {
+		if id, ok := cyclicID(c.f); ok != c.ok || ok && id != c.id {
+			t.Errorf("% x: %#x %v", c.f[12:], id, ok)
+		}
+	}
+	var g gaps
+	t0 := time.Now()
+	for _, ms := range []int{0, 4, 8, 20, 24} {
+		g.note(rt(true, 0xC001), t0.Add(time.Duration(ms)*time.Millisecond))
+	}
+	g.note(rt(false, 0xFE01), t0.Add(time.Second)) // (an alarm: no gap)
+	if d := g.longest(0xC001); d != 12*time.Millisecond {
+		t.Fatalf("longest %v", d)
+	}
+	g.reset(0xC001)
+	g.note(rt(true, 0xC001), t0.Add(time.Minute))
+	if d := g.longest(0xC001); d != 0 {
+		t.Fatalf("after a reset %v", d)
+	}
 }

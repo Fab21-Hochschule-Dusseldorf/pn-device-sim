@@ -1389,7 +1389,9 @@ the same GSDML file as it would the real device.</p>
 <div class="highlight"><pre><span></span><code>pn-device-sim<span class="w"> </span>ifaces
 </code></pre></div>
 <p>Each interface that is up shows whether pn-device-sim can send and receive frames there
-(<code>raw Ethernet: ok</code>). Take the one the PLC runtime uses, for example <code>Ethernet</code> or <code>en0</code>.</p>
+(<code>raw Ethernet: ok</code>). Take the one the PLC runtime uses, for example <code>Ethernet</code> or <code>en0</code>. On
+Windows, take a virtual adapter for both, not the network card (see
+<a href="../how-to/network.html#next-to-a-soft-plc-on-the-same-computer-the-intended-setup">Next to a soft PLC on the same computer</a>).</p>
 <h2 id="2-move-the-station-to-the-interface">2. Move the station to the interface<a class="headerlink" href="#2-move-the-station-to-the-interface" title="Permanent link">&para;</a></h2>
 <p>On the page, click <strong>Configure</strong>, choose that interface instead of <strong>demo</strong>, and give the
 station an <strong>Address</strong> of its own: <code>dcp</code> (the PLC sets it, as it does for real devices) or an
