@@ -1411,7 +1411,9 @@ IO-Link wire, the devices' parameters (ISDU), Data Storage or events.</p>
 </ol>
 <p>The <strong>Stations</strong> page shows the master and, next to it, a card per device: its values in the
 units of its IODD (switches for switching outputs and flags), what the PLC sends it, and its state
-at the port: <strong>Device connected</strong> (unplug it), <strong>Process data valid</strong>, <strong>Device error</strong>.</p>
+at the port: <strong>Device connected</strong> (unplug it), <strong>Process data valid</strong>, <strong>Device error</strong>.
+A port whose submodule has data but no device (no IODD) has a card as well: the submodule's data as
+they are.</p>
 <h2 id="configure-the-plc">Configure the PLC<a class="headerlink" href="#configure-the-plc" title="Permanent link">&para;</a></h2>
 <p>The PLC's configuration must match the master's, port by port. In the PLC's engineering tool:</p>
 <ol>

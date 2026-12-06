@@ -31,7 +31,7 @@ is a station's name. A request the tool refuses answers 4xx with the reason as t
 
 | | |
 |---|---|
-| `GET /api/stations` | the running stations: identity and plugged slots, each submodule's data items (direction, type, text, byte offset, size, bits) |
+| `GET /api/stations` | the running stations: identity and plugged slots, each submodule's `name`, `iolink` (the submodule is in the IO-Link profile's API; from subslot 2 on, a master's port), `port` (in the station's first IO-Link module, n for subslot n+1: the number by its place, a device there may have another) and data items (direction, type, text, byte offset, size, bits) |
 | `GET /api/stations/{name}/state` | `{conn, lost, notice, mac, name, ip, in, out, records, channels, diagnoses}`, see below |
 | `POST /api/stations/{name}/inputs` | set input bytes: `{slot, subslot, offset, data}` (hex at a byte offset), or one bit: `{slot, subslot, offset, size, bit, on}`; or a list of them, all or none. An IO-Link port's submodule is its device's: set it through `/api/iolink/ports` |
 | `GET /api/stations/{name}/parameters` | each plugged submodule's parameter records: whether the PLC `written` them (else the file's defaults), the bytes, each parameter's name, menu, value and the value's text |

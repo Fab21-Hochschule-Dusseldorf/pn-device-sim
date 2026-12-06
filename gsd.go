@@ -396,6 +396,9 @@ type Item struct {
 // Sub is a plugged submodule with its data items.
 type Sub struct {
 	Subslot uint16 `json:"subslot"`
+	Name    string `json:"name"`
+	IOLink  bool   `json:"iolink,omitempty"` // in the IO-Link profile's API (from subslot 2 on, a master's port)
+	Port    int    `json:"port,omitempty"`   // n in subslot n+1 of the station's first IO-Link module (where a port without a slot goes), by its place
 	In      int    `json:"in"`
 	Out     int    `json:"out"`
 	Items   []Item `json:"items"`
@@ -540,10 +543,10 @@ func allowedSlots(refs []*gsdml.ModuleItemRef, cat []model.Module, name string) 
 
 // plugView is the view of a module in a slot; it notes the module's parameter records in defs.
 func plugView(doc *gsdml.Document, slot uint16, mod model.Module, items map[[2]uint32]ioItems, recs map[[2]uint32][]*gsdml.ParameterRecordDataItem, defs map[string][]*gsdml.ParameterRecordDataItem) View {
-	v := View{Slot: slot, Module: mod.Name}
+	v := View{Slot: slot, Module: mod.Name, Subs: []Sub{}} // (none plugged: [], for the page)
 	for _, sm := range mod.Submodules {
 		it := items[[2]uint32{mod.IdentNumber, sm.IdentNumber}]
-		sub := Sub{Subslot: sm.Subslot, In: int(sm.InputLen), Out: int(sm.OutputLen)}
+		sub := Sub{Subslot: sm.Subslot, Name: sm.Name, IOLink: sm.API == apiIOLink, In: int(sm.InputLen), Out: int(sm.OutputLen)}
 		sub.Items = append(layout(doc, "in", it.in, sub.In), layout(doc, "out", it.out, sub.Out)...)
 		v.Subs = append(v.Subs, sub)
 		if r := recs[[2]uint32{mod.IdentNumber, sm.IdentNumber}]; r != nil {
@@ -832,7 +835,7 @@ func build(sc StationConfig) (*built, error) {
 	sort.Ints(slots)
 	m.Slots = nil
 	var views []View
-	usedSubmodules := map[string]bool{}
+	usedSubmodules, firstIOLink := map[string]bool{}, 0
 	for _, s := range slots {
 		name := plugged[s]
 		i, named := -1, false
@@ -866,7 +869,16 @@ func build(sc StationConfig) (*built, error) {
 			return nil, wrap(err)
 		}
 		m.Slots = append(m.Slots, model.Slot{Number: uint16(s), Module: mod})
-		views = append(views, plugView(doc, uint16(s), mod, items, recs, defs))
+		v := plugView(doc, uint16(s), mod, items, recs, defs)
+		if firstIOLink == 0 && slices.ContainsFunc(useable(doc, mod.IdentNumber), func(c subChoice) bool { return c.IOLink }) { // (as placePort finds it)
+			firstIOLink = s
+			for i := range v.Subs {
+				if v.Subs[i].IOLink && v.Subs[i].Subslot > 1 {
+					v.Subs[i].Port = int(v.Subs[i].Subslot) - 1
+				}
+			}
+		}
+		views = append(views, v)
 	}
 	for position := range sc.Submodules {
 		if !usedSubmodules[position] {

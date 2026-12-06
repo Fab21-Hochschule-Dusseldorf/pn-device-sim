@@ -34,6 +34,8 @@ IO-Link wire, the devices' parameters (ISDU), Data Storage or events.
 The **Stations** page shows the master and, next to it, a card per device: its values in the
 units of its IODD (switches for switching outputs and flags), what the PLC sends it, and its state
 at the port: **Device connected** (unplug it), **Process data valid**, **Device error**.
+A port whose submodule has data but no device (no IODD) has a card as well: the submodule's data as
+they are.
 
 ## Configure the PLC
 

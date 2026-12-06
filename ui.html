@@ -35,7 +35,7 @@
   h2 small { color: var(--muted); font-weight: 400; }
   section { margin-bottom: 22px; }
   .empty { color: var(--muted); }
-  .rack { display: flex; gap: 6px; align-items: stretch; overflow-x: auto; padding-bottom: 8px; }
+  .rack { display: flex; flex-wrap: wrap; gap: 6px; align-items: stretch; padding-bottom: 8px; } /* (wrapped: a card past the edge would be missed) */
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 8px; min-width: 132px; max-width: 190px; flex: 0 0 auto; }
   .card.head { min-width: 170px; }
   .card.iolink { min-width: 210px; max-width: 250px; border-style: dashed; }
@@ -154,8 +154,12 @@ async function showStations() {
     panels[st.name] = { box, slot: null, sig: "" };
     const dapView = st.slots.find(v => v.slot === 0); // (the head module's own IO data, if any)
     const ports = ioPorts.filter(p => p.station === st.name), mapped = new Set(ports.map(p => `${p.slot}.${p.subslot}`));
-    const modules = st.slots.filter(v => v.slot !== 0).map(v => ({ ...v, subs: v.subs.filter(sub => !mapped.has(`${v.slot}.${sub.subslot}`)) }));
-    rack.append(head(st, up, dapView), ...modules.filter(v => v.subs.length || !ports.some(p => p.slot === v.slot)).map(v => module(st.name, v, up)), ...ports.map(ioPortCard));
+    // a master's port without a device (no IODD) gets a card of its own as well, next to the devices' cards
+    const isPort = sub => sub.iolink && sub.subslot > 1 && sub.items?.length;
+    const unmapped = st.slots.filter(v => v.slot !== 0).map(v => ({ ...v, subs: v.subs.filter(sub => !mapped.has(`${v.slot}.${sub.subslot}`)) }));
+    const bare = unmapped.flatMap(v => v.subs.filter(isPort).map(sub => ({ slot: v.slot, subslot: sub.subslot, card: () => portCard(st.name, v, sub, up, ports.some(p => p.port === sub.port) ? 0 : sub.port) }))); // (a number a device has is not repeated)
+    const cards = [...bare, ...ports.map(p => ({ slot: p.slot, subslot: p.subslot, card: () => ioPortCard(p) }))].sort((a, b) => a.slot - b.slot || a.subslot - b.subslot);
+    rack.append(head(st, up, dapView), ...unmapped.map(v => module(st.name, { ...v, subs: v.subs.filter(sub => !isPort(sub)) }, up)), ...cards.map(c => c.card())); // (a module's card stays: its name opens its parameters)
     sec.append(h, rack, box);
     run.append(sec);
   }
@@ -367,6 +371,14 @@ function module(station, v, up) {
   name.title = "Show its parameters";
   name.onclick = () => toggleParams(station, v.slot);
   c.append(el("div", "slot", `slot ${v.slot}`), name, ...ioBoxes(station, v, up));
+  return c;
+}
+
+// portCard is a master's port without a simulated device: its submodule's data as they are; its
+// number n (0: only its slot and subslot) as the server numbers it.
+function portCard(station, v, sub, up, n) {
+  const c = el("div", "card");
+  c.append(el("div", "slot", `IO-Link port ${n ? n + " · " : "· "}${v.slot}.${sub.subslot} · ${sub.name}`), el("div", "name", "No device (no IODD)"), ...ioBoxes(station, { ...v, subs: [sub] }, up));
   return c;
 }
 

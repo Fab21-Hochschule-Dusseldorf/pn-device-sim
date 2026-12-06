@@ -154,6 +154,34 @@ func TestIOLinkMaster(t *testing.T) {
 	}
 }
 
+// The page's view of a master: each submodule named; its ports, with a device or without, in the
+// IO-Link API and numbered (port n in subslot n+1).
+func TestIOLinkPortViews(t *testing.T) {
+	r, c := ioLinkRig(t)
+	c.Stations[0].Submodules = map[string]string{"1.4": "PORT_1I"}
+	if err := r.apply(c); err != nil {
+		t.Fatal(err)
+	}
+	defer r.apply(Config{})
+	subs := map[uint16]Sub{}
+	for _, v := range r.stations[0].views {
+		for _, sub := range v.Subs {
+			if v.Slot == 1 {
+				subs[sub.Subslot] = sub
+			}
+		}
+	}
+	if s := subs[1]; s.Name != "IO-Link master" || s.IOLink || s.Port != 0 {
+		t.Errorf("the module's own submodule: %+v", s)
+	}
+	if s := subs[2]; s.Name != "IO-Link 4 bytes in" || !s.IOLink || s.Port != 1 {
+		t.Errorf("port 1 (a device): %+v", s)
+	}
+	if s := subs[4]; s.Name != "IO-Link 1 bytes in" || !s.IOLink || s.Port != 3 || len(s.Items) == 0 {
+		t.Errorf("port 3 (no device): %+v", s)
+	}
+}
+
 // An IO-Link master's GSDML file: eight ports, each a choice of IO-Link widths with PQI and port
 // parameters.
 func TestIOLinkMasterGSDML(t *testing.T) {

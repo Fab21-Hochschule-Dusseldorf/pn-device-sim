@@ -1462,7 +1462,7 @@ is a station's name. A request the tool refuses answers 4xx with the reason as t
 <tbody>
 <tr>
 <td><code>GET /api/stations</code></td>
-<td>the running stations: identity and plugged slots, each submodule's data items (direction, type, text, byte offset, size, bits)</td>
+<td>the running stations: identity and plugged slots, each submodule's <code>name</code>, <code>iolink</code> (the submodule is in the IO-Link profile's API; from subslot 2 on, a master's port), <code>port</code> (in the station's first IO-Link module, n for subslot n+1: the number by its place, a device there may have another) and data items (direction, type, text, byte offset, size, bits)</td>
 </tr>
 <tr>
 <td><code>GET /api/stations/{name}/state</code></td>
