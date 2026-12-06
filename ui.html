@@ -870,15 +870,22 @@ function ioLinkPorts(sc, skey, slot, subslots, choices, iodds, mine, setSub, bas
     else if (entry && !iodds.some(f => f.path === entry.iodd)) device.append(new Option(`${entry.iodd} (not found)`, entry.iodd));
     device.append(new Option("Upload an IODD…", "\u0002"));
     device.value = !entry ? "" : entry.iodd || "\u0001";
-    const choose = path => {
+    // a submodule chosen by hand stays while it takes the device's data (as the server checks it); with
+    // no device, any the file has there, or none
+    const keepFitting = w => {
+      const id = sc.submodules?.[position], c = available.find(c => c.id === id);
+      const keep = w ? c && c.in >= bytes(w.inBits) + 1 && c.out >= bytes(w.outBits) : id === "" || c;
+      if (id != null && !keep) setSub(position, null);
+    };
+    const choose = (path, iodd = iodds.find(f => f.path === path && !f.error)) => {
       cfg.ioLinkPorts = ports().filter(p => p !== entry);
       if (path) cfg.ioLinkPorts.push({ port: n, station: skey(), ...(slot !== first || sub !== n + 1 ? { slot, subslot: sub } : {}), ...(entry?.format ? { format: entry.format } : {}), iodd: path }); // (in the first IO-Link module, port n in subslot n+1, it follows that module)
       if (!cfg.ioLinkPorts.length) delete cfg.ioLinkPorts;
-      setSub(position, null); // (the port's submodule follows the device)
+      keepFitting(path && (iodd?.variants?.[0] || {})); // (a device that cannot be read: any submodule with input)
       renderConfig();
     };
     device.onchange = () => {
-      if (device.value === "\u0002") { device.value = !entry ? "" : entry.iodd || "\u0001"; pick(".xml,.zip", async file => { const r = await api("POST", "api/iodd?name=" + encodeURIComponent(file.name), file); choose(r.path); }).catch(e => { alert(e.message); renderConfig(); }); } // (shown as before: the option, cancelled, may be chosen again)
+      if (device.value === "\u0002") { device.value = !entry ? "" : entry.iodd || "\u0001"; pick(".xml,.zip", async file => { const r = await api("POST", "api/iodd?name=" + encodeURIComponent(file.name), file); choose(r.path, r); }).catch(e => { alert(e.message); renderConfig(); }); } // (shown as before: the option, cancelled, may be chosen again)
       else if (device.value !== "\u0001") choose(device.value);
     };
     const available = choices.filter(c => inList(c.subslots, sub));
@@ -891,17 +898,25 @@ function ioLinkPorts(sc, skey, slot, subslots, choices, iodds, mine, setSub, bas
     picker.append(new Option(entry ? `the smallest that fits${!known ? " (the IODD cannot be read)" : fits ? ": " + fits.name : " (none does)"}` : used ? `the file's choice (${used.name})` : "empty", "\u0000"));
     if (!entry && used) picker.append(new Option("empty", ""));
     for (const c of available) picker.append(new Option(`${c.name} (${c.in} in, ${c.out} out)`, c.id));
-    picker.value = sc.submodules?.[position] ?? "\u0000";
-    picker.onchange = () => setSub(position, picker.value === "\u0000" ? null : picker.value);
+    const named = sc.submodules?.[position], pickAs = !entry && named === "" && !used ? "\u0000" : named; // (empty either way)
+    const missing = named ? (choices.some(c => c.id === named) ? "not allowed in this subslot" : "not one of this module's") : "";
+    if (pickAs != null && ![...picker.options].some(o => o.value === pickAs)) picker.append(new Option(named ? `${named} (${missing})` : "empty", pickAs)); // (as the rig names it)
+    picker.value = pickAs ?? "\u0000"; picker.dataset.pos = `${skey()}/${position}`;
+    picker.onchange = () => { const key = `${skey()}/${position}`; setSub(position, picker.value === "\u0000" ? null : picker.value); renderConfig().then(() => document.querySelector(`#cfg select[data-pos="${CSS.escape(key)}"]`)?.focus()); }; // (its notes follow; the list keeps the focus)
+    if (known) info.append(`${inB} in, ${outB} out`);
+    const chosen = available.find(c => c.id === named), use = el("button", "b", "Follow the device");
+    use.title = "The port takes the smallest submodule that fits the device again";
+    use.onclick = () => { setSub(position, null); renderConfig(); };
+    if (entry && named != null && !chosen) info.append(el("div", "kv err", named ? `the rig's submodule: ${missing}` : "the rig leaves the subslot empty"), ...(fits ? [use] : []));
+    else if (known && chosen && (chosen.in < inB + 1 || chosen.out < outB)) info.append(el("div", "kv err", `too small: the device needs ${inB + 1} in (with the PQI), ${outB} out`), ...(fits ? [use] : []));
+    else if (known && chosen && !chosen.iolink && !entry.format) info.append(el("div", "kv", "not an IO-Link port submodule: a status byte comes first"), ...(fits ? [use] : []));
+    else if (known && chosen && fits) info.append(el("div", "kv", "chosen by hand" + (chosen.in + chosen.out > fits.in + fits.out ? `; the smallest that fits: ${fits.name}` : "")), use); // (it works, with bytes the device does not use if larger; it stays when the device changes; the PLC must plug the same)
     if (known) {
-      info.append(`${inB} in, ${outB} out`);
-      const c = available.find(c => c.id === sc.submodules?.[position]);
-      if (c && (c.in < inB + 1 || c.out < outB)) info.append(el("div", "kv err", `too small: the device needs ${inB + 1} in (with the PQI), ${outB} out`));
       if (v && f.variants.length > 1) {
         const vs = el("select");
         for (const x of f.variants) vs.append(new Option(`${x.id} (${bytes(x.inBits)} in, ${bytes(x.outBits)} out)`, x.id));
         vs.value = v.id; vs.title = "The device's process data layout";
-        vs.onchange = () => { entry.variant = vs.value; setSub(position, null); renderConfig(); };
+        vs.onchange = () => { const x = f.variants.find(x => x.id === vs.value); entry.variant = vs.value; keepFitting({ inBits: entry.pdInBits || x.inBits, outBits: entry.pdOutBits || x.outBits }); renderConfig(); }; // (as the server sizes it)
         info.append(vs);
       }
     }

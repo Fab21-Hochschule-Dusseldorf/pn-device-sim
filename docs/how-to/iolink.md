@@ -27,7 +27,11 @@ IO-Link wire, the devices' parameters (ISDU), Data Storage or events.
 3. In the station's **IO-Link ports** table, choose the device for each port that has one. The
    **Port submodule** follows by itself: the smallest that fits the device's process data (the
    input data with the port qualifier byte, PQI). The **Process data** column shows how much the
-   device has; an IODD with several layouts offers them there.
+   device has; an IODD with several layouts offers them there. A larger submodule chosen by hand
+   works as well (the device leaves the other bytes unused) and stays when you choose another
+   device it fits, or none; for a device, the **Process data** column marks a submodule chosen by
+   hand, with **Follow the device** to go back to the smallest that fits. The submodule is the master's reservation for the port, not a property of the
+   device: the PLC plugs the same.
 4. Give the master a **Name** and an **Address** as for any station (see
    [Run on a network interface](network.md)), and **Apply**.
 
