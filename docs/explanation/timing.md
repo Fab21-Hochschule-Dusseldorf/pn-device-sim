@@ -18,7 +18,9 @@ Each side watches the stream it receives: when no valid frame comes for **data h
 cycles, it ends the connection. With a cycle of 4 ms and a factor of 3, a gap of 12 ms is enough.
 
 - The station watches the PLC's outputs. When they stay away, the station ends the connection and
-  its card says "consumer data hold timer expired".
+  its card says "consumer data hold timer expired". It starts watching with the PLC's first output
+  frame: a soft PLC whose application was just started sends its first outputs a while after the
+  connection is up.
 - The PLC watches the station's inputs. When they stay away, the PLC ends the connection and shows
   the reason itself (in the engineering tool: the device's status and the log).
 
@@ -48,7 +50,7 @@ data hold time. When the connection ends abnormally, the card keeps the gaps up 
 |---|---|
 | PLC → station near or above the data hold time, the station ended the connection | the PLC (or its computer) |
 | station → PLC well above the cycle | pn-device-sim (or its computer) |
-| both small, and still "consumer data hold timer expired" | frames lost on the way (network, adapter, driver) |
+| PLC → station small, and still "consumer data hold timer expired" | the PLC stopped sending: it was stopped or got a download, or the network was cut; else frames lost on the way |
 | both small, and the PLC ends the connection | the PLC receives late: its own scheduling |
 
 The gaps are measured at the interface: what the operating system delays before a frame reaches

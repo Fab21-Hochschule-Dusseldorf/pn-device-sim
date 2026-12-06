@@ -3,6 +3,7 @@ package main
 import (
 	"runtime"
 	"runtime/debug"
+	"strings"
 )
 
 // release is the version, set when the installers are built (packaging/build.sh); a build of
@@ -33,6 +34,9 @@ func about() About {
 	if bi, ok := debug.ReadBuildInfo(); ok {
 		for _, d := range bi.Deps {
 			deps[d.Path] = d.Version
+			if r := d.Replace; r != nil { // (a fork of it: its version and where it is)
+				deps[d.Path] = strings.TrimSpace(r.Version + " " + r.Path)
+			}
 		}
 	}
 	c := []Component{{"Go standard library and runtime", runtime.Version(), "BSD 3-Clause"}}

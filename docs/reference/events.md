@@ -8,7 +8,8 @@
 { "gen": 3, "runs": 5, "error": "", "stations": { "rio-1": { "conn": { "state": "Data" }, "in": {}, "out": {} } } }
 ```
 
-`stations` holds each station's [state](api.md#a-stations-state). An event comes on every change,
+`stations` holds each station's [state](api.md#a-stations-state), `iolink` each IO-Link port's state
+as `GET /api/iolink/ports` gives it (an empty list without ports). An event comes on every change,
 at most every 50 ms. A new `gen` means a new rig. A new `runs` alone means the same rig started
 again: its interface was not ready or went away, and the stations are tried again every 3 s.
 

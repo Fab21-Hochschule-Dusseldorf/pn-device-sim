@@ -3,3 +3,4 @@ pn-device-sim
 dist/
 packaging/icons/app.iconset/
 .DS_Store
+examples/iolink-master/gsdml/

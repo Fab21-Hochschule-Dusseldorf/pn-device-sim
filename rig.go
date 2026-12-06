@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -45,13 +46,14 @@ const Demo = "demo"
 // the port submodules by subslot number, by their IDs ("" leaves a subslot empty; not named: the
 // file's choice), and channel scalings of its own.
 type StationConfig struct {
-	Name  string            `json:"name"`
-	IP    string            `json:"ip,omitempty"`
-	MAC   string            `json:"mac,omitempty"`
-	GSDML string            `json:"gsdml"`
-	DAP   string            `json:"dap,omitempty"`
-	Slots map[string]string `json:"slots"`
-	Ports map[string]string `json:"ports,omitempty"`
+	Name       string            `json:"name"`
+	IP         string            `json:"ip,omitempty"`
+	MAC        string            `json:"mac,omitempty"`
+	GSDML      string            `json:"gsdml"`
+	DAP        string            `json:"dap,omitempty"`
+	Slots      map[string]string `json:"slots"`
+	Ports      map[string]string `json:"ports,omitempty"`
+	Submodules map[string]string `json:"submodules,omitempty"` // "slot.subslot": GSDML SubmoduleItem ID
 	// Channels overrides channels' scaling, by channel ID ("3.1.in.0"): for a file whose analog
 	// values do not follow the 27648 convention, or a range its parameters do not tell.
 	Channels map[string]Scale `json:"channels,omitempty"`
@@ -75,8 +77,9 @@ func keyOf(sc StationConfig, i int) string {
 
 // Config is a rig: the network interface the stations are on, and the stations.
 type Config struct {
-	Interface string          `json:"interface"`
-	Stations  []StationConfig `json:"stations"`
+	Interface   string             `json:"interface"`
+	Stations    []StationConfig    `json:"stations"`
+	IOLinkPorts []IOLinkPortConfig `json:"ioLinkPorts,omitempty"`
 }
 
 // version counts the changes of the running rig's state, for the page and the event stream.
@@ -89,6 +92,7 @@ type rig struct {
 	cfg      Config
 	path     atomic.Pointer[string] // the configuration's file: Save writes it, GSDML paths are relative to its folder
 	stations []*station
+	iolink   map[string]*iolinkPort // by "station/port"
 	stop     func()
 	err      string // why the configuration does not run
 	gen      uint64 // counts the configurations applied (the page reloads its layout on a new one)
@@ -99,7 +103,7 @@ type rig struct {
 func (r *rig) resolve(p string) string {
 	path := r.getPath()
 	switch {
-	case p == "" || filepath.IsAbs(p):
+	case p == "" || filepath.IsAbs(p) || p == removedMaster: // (parseFile says it is gone)
 		return p
 	case path == "": // (no file yet: relative to the working folder)
 		if abs, err := filepath.Abs(p); err == nil {
@@ -168,14 +172,26 @@ func (r *rig) start(c Config, expect int64, fresh bool) (uint64, error) {
 		r.stop()
 		r.stop = nil
 	}
-	r.cfg, r.stations, r.err = c, nil, ""
 	if fresh {
 		r.gen++
 	}
 	r.runs++
 	defer changed()
-	err := r.run(c)
+	run, ports, err := r.prepareIOLink(c) // (the ports' submodules for the run)
+	r.cfg, r.stations, r.iolink, r.err = c, nil, nil, ""
+	if err == nil {
+		err = r.run(run)
+	}
+	if err == nil {
+		err = r.startIOLink(ports)
+	}
 	if err != nil {
+		if r.stop != nil {
+			r.stop()
+			r.stop = nil
+			r.stations = nil
+			r.iolink = nil
+		}
 		r.err = err.Error()
 		emit(map[string]any{"event": "error", "error": r.err})
 		if errors.Is(err, errRetrying) {
@@ -238,6 +254,16 @@ func (r *rig) keep(run uint64, idx int, change func(*StationConfig)) {
 	change(&st[idx])
 	if reflect.DeepEqual(st[idx], r.cfg.Stations[idx]) { // (a PLC may set the same at every start)
 		return
+	}
+	// a station named anew keeps its IO-Link ports (they name it)
+	if from, to := keyOf(r.cfg.Stations[idx], idx), keyOf(st[idx], idx); from != to {
+		ports := slices.Clone(r.cfg.IOLinkPorts)
+		for i := range ports {
+			if ports[i].Station == from || ports[i].Station == r.cfg.Stations[idx].Name && ports[i].Station != "" {
+				ports[i].Station = to
+			}
+		}
+		r.cfg.IOLinkPorts = ports
 	}
 	r.cfg.Stations = st
 	r.gen++ // (a page shows the rig as it now is)

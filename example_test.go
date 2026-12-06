@@ -21,7 +21,7 @@ import (
 // vendor's file has them (an input delay, a range per analog channel as a menu, a wire break
 // diagnosis), made up here, so that the manual shows no vendor's device.
 func exampleFile(t *testing.T, dir string) string {
-	doc := remoteIODoc(t, model.Identity{VendorID: 0xF000, DeviceID: 0x0001, VendorName: "Example", TypeOfStation: "Example remote IO", OrderID: "EX-100", HardwareRevision: 1,
+	doc := remoteIODoc(t, model.Identity{VendorID: testVendorID, DeviceID: 0x0001, VendorName: "Example", TypeOfStation: "Example remote IO", OrderID: "EX-100", HardwareRevision: 1,
 		SoftwareRevision: pnio.SoftwareRevision{Prefix: 'V', FunctionalEnhance: 1}})
 	ap := doc.ProfileBody.ApplicationProcess
 	lang := ap.ExternalTextList.PrimaryLanguage
@@ -122,7 +122,7 @@ func TestExampleDevice(t *testing.T) {
 // A BitArea parameter without a BitLength (as published files have it) is one bit wide, not a
 // malformed record that makes the whole file unusable.
 func TestBitAreaWithoutLength(t *testing.T) {
-	doc := remoteIODoc(t, model.Identity{VendorID: 0xF000, DeviceID: 0x0002, VendorName: "Test", TypeOfStation: "Test remote IO", OrderID: "T-2", HardwareRevision: 1,
+	doc := remoteIODoc(t, model.Identity{VendorID: testVendorID, DeviceID: 0x0002, VendorName: "Test", TypeOfStation: "Test remote IO", OrderID: "T-2", HardwareRevision: 1,
 		SoftwareRevision: pnio.SoftwareRevision{Prefix: 'V', FunctionalEnhance: 1}})
 	ap := doc.ProfileBody.ApplicationProcess
 	ap.ExternalTextList.PrimaryLanguage.Texts = append(ap.ExternalTextList.PrimaryLanguage.Texts, &gsdml.Text{TextID: "T_used", Value: "Channel used"}, &gsdml.Text{TextID: "T_rec", Value: "Parameters"})

@@ -28,11 +28,23 @@ hardware PLC or a PLC on another computer works as well, through the interface t
   normalized or in physical units.
 - A channel's fault (wire break, short circuit, ...) can be raised and cleared: the PLC gets a
   real diagnosis alarm, to test how its program reacts to faults.
+- IO-Link masters with simulated IO-Link devices behind their ports, from the devices' IODDs.
 - Everything the page does goes through a REST API, for a process simulation or an automated test.
 - The configuration of a rig is a JSON file: load it, change it in the page, save it.
 
 Built on [go-profinet](https://github.com/otfabric/go-profinet) (MIT): RT class 1, conformance
 class A. Not certified, no IRT, no PROFIsafe.
+
+## IO-Link devices
+
+A simulated IO-Link master (from a real master's GSDML file: pn-device-sim ships no device
+description) carries a simulated IO-Link device on each port, described by its **IODD**:
+choose a device's IODD for a port, and the port takes the submodule that fits it; the page shows
+the device's values in its units, and exports a function block for the PLC (PLCopen XML) that decodes them. Devices
+of different manufacturers mix freely. See the manual's
+[Simulate IO-Link devices](docs/how-to/iolink.md); the
+[IO-Link master example](examples/iolink-master) runs with the demo PLC once a master's GSDML file
+is in place.
 
 ## Install
 

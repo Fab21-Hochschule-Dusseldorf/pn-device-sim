@@ -1,0 +1,22 @@
+{
+  "interface": "demo",
+  "stations": [
+    {
+      "name": "iolm-1",
+      "gsdml": "gsdml/master.xml"
+    }
+  ],
+  "ioLinkPorts": [
+    {"port": 1, "name": "Temperature and distance sensor", "pdInBits": 32, "channels": [
+      {"id": "1.in.0", "name": "Temperature", "bitOffset": 16, "bitLength": 16, "signed": true, "scale": 0.1, "unit": "°C"},
+      {"id": "1.in.1", "name": "Distance", "bitOffset": 2, "bitLength": 14, "unit": "mm"},
+      {"id": "1.in.2", "name": "Switching output", "bitOffset": 0, "bitLength": 1}
+    ]},
+    {"port": 2, "name": "Proportional valve", "pdInBits": 16, "pdOutBits": 16, "channels": [
+      {"id": "2.in.0", "name": "Position", "bitOffset": 1, "bitLength": 15, "scale": 0.1, "unit": "%"},
+      {"id": "2.in.1", "name": "Error", "bitOffset": 0, "bitLength": 1},
+      {"id": "2.out.0", "name": "Setpoint", "dir": "out", "bitOffset": 1, "bitLength": 15, "scale": 0.1, "unit": "%"},
+      {"id": "2.out.1", "name": "Enable", "dir": "out", "bitOffset": 0, "bitLength": 1}
+    ]}
+  ]
+}

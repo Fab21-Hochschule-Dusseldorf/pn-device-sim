@@ -618,6 +618,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../how-to/iolink.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Simulate IO-Link devices
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../how-to/connection-losses.html" class="md-nav__link">
         
   
@@ -888,6 +916,17 @@
     <span class="md-ellipsis">
       
         Stations
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#io-link" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        IO-Link
       
     </span>
   </a>
@@ -1302,6 +1341,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#io-link" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        IO-Link
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#a-stations-state" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1397,7 +1447,7 @@ is a station's name. A request the tool refuses answers 4xx with the reason as t
 </tr>
 <tr>
 <td><code>GET /api/gsdml/catalog?file=FILE&amp;dap=ID</code></td>
-<td>a head module's identity, ports and modules: <code>{station, vendor, order, ports, modules: [{name, ident, slots, in, out}]}</code></td>
+<td>a head module's identity, ports and modules: <code>{station, vendor, order, ports, modules: [{name, ident, slots, fixed, in, out, submodules}]}</code>; <code>submodules</code> are a module's selectable ones: <code>{id, name, subslots, fixed, used, in, out, iolink}</code> (<code>iolink</code>: an IO-Link port's)</td>
 </tr>
 </tbody>
 </table>
@@ -1420,7 +1470,7 @@ is a station's name. A request the tool refuses answers 4xx with the reason as t
 </tr>
 <tr>
 <td><code>POST /api/stations/{name}/inputs</code></td>
-<td>set input bytes: <code>{slot, subslot, offset, data}</code> (hex at a byte offset), or one bit: <code>{slot, subslot, offset, size, bit, on}</code>; or a list of them, all or none</td>
+<td>set input bytes: <code>{slot, subslot, offset, data}</code> (hex at a byte offset), or one bit: <code>{slot, subslot, offset, size, bit, on}</code>; or a list of them, all or none. An IO-Link port's submodule is its device's: set it through <code>/api/iolink/ports</code></td>
 </tr>
 <tr>
 <td><code>GET /api/stations/{name}/parameters</code></td>
@@ -1432,7 +1482,7 @@ is a station's name. A request the tool refuses answers 4xx with the reason as t
 </tr>
 <tr>
 <td><code>POST /api/stations/{name}/channels</code></td>
-<td>set input channels by ID: <code>{"3.1.in.0": {"physical": 12}, "3.1.in.1": {"normalized": 0.5}, "3.1.in.2": {"raw": 13824}, "1.1.in.2": {"on": true}}</code>; all or none</td>
+<td>set input channels by ID: <code>{"3.1.in.0": {"physical": 12}, "3.1.in.1": {"normalized": 0.5}, "3.1.in.2": {"raw": 13824}, "1.1.in.2": {"on": true}}</code>; all or none. An IO-Link port's channels are its device's: set them through <code>/api/iolink/ports</code></td>
 </tr>
 <tr>
 <td><code>GET /api/stations/{name}/diagnoses</code></td>
@@ -1449,6 +1499,41 @@ is a station's name. A request the tool refuses answers 4xx with the reason as t
 <tr>
 <td><code>GET /api/faults</code></td>
 <td>the faults there are, by name (see <a href="faults.html">Faults</a>)</td>
+</tr>
+</tbody>
+</table>
+<h2 id="io-link">IO-Link<a class="headerlink" href="#io-link" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th></th>
+<th></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>GET /api/iolink/ports</code></td>
+<td>the running IO-Link ports: the port, station, slot and subslot, <code>submodule</code> (the port submodule's name, as the PLC must have it), the device (<code>device</code>: vendor and product; <code>channels</code>, <code>pdInBits</code>, <code>pdOutBits</code> from its IODD), <code>layout</code> (<code>pqi</code>: data then the PQI byte; <code>status</code>: the status byte first), <code>connected</code>, <code>pdValid</code>, <code>eventPending</code>, <code>pdIn</code> and <code>pdOut</code> (hex), <code>outputGood</code>, and each channel's <code>values</code> (raw) and <code>engineering</code> value</td>
+</tr>
+<tr>
+<td><code>GET /api/iolink/ports/{station}/{port}</code></td>
+<td>one of them: the master's station name and the port number</td>
+</tr>
+<tr>
+<td><code>POST /api/iolink/ports/{station}/{port}/device</code></td>
+<td>change the device: <code>connected</code>, <code>pdValid</code>, <code>eventPending</code> (true or false), <code>pdIn</code> (the input process data, hex), <code>values</code> and <code>engineering</code> (channels by ID: raw, or in their unit), <code>bits</code> (<code>[{"channel": "1.in.3", "bit": 0, "on": true}]</code>); a field left out stays. Output channels are the PLC's</td>
+</tr>
+<tr>
+<td><code>GET /api/iolink/ports/{station}/{port}/plcopen.xml</code></td>
+<td>a function block for the PLC (PLCopen XML) decoding the port's device</td>
+</tr>
+<tr>
+<td><code>GET /api/iodd</code></td>
+<td>the IODDs of the rig and of the library (an <code>iodd</code> folder beside the GSDML library, or in the folder <code>-gsdml</code> names), each with its identity and process data, or why it cannot be read</td>
+</tr>
+<tr>
+<td><code>POST /api/iodd?name=FILE</code></td>
+<td>add an IODD (the XML or the manufacturer's zip, the body) to the library, once it reads as one</td>
 </tr>
 <tr>
 <td><code>GET /api/events</code></td>

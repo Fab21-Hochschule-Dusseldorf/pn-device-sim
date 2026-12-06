@@ -41,6 +41,7 @@ nav:
       - Drive a station from a script: how-to/scripting.md
       - Change an analog channel's scaling: how-to/scaling.md
       - Raise a channel fault or a process alarm: how-to/faults.md
+      - Simulate IO-Link devices: how-to/iolink.md
       - Stop connection losses: how-to/connection-losses.md
       - Save, load and share a rig: how-to/rigs.md
   - Reference:

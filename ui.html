@@ -38,6 +38,16 @@
   .rack { display: flex; gap: 6px; align-items: stretch; overflow-x: auto; padding-bottom: 8px; }
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 8px; min-width: 132px; max-width: 190px; flex: 0 0 auto; }
   .card.head { min-width: 170px; }
+  .card.iolink { min-width: 210px; max-width: 250px; border-style: dashed; }
+  .iolink .signal { display: flex; align-items: center; gap: 6px; margin: 3px 0; }
+  .iolink .signal input[type=number] { width: 84px; flex: 0 0 84px; }
+  .iolink .unit { color: var(--muted); font-size: 11px; min-width: 2.2em; }
+  .iolink .switch { border: 0; background: none; padding: 0; display: flex; cursor: pointer; }
+  .iolink .switch:disabled { cursor: default; opacity: .45; }
+  .iolink .row input { margin: 0; }
+  .iolink details { margin-top: 8px; color: var(--muted); font-size: 11px; }
+  .iolink details input { width: 100%; }
+  .iolink .export { display: inline-block; margin-top: 6px; color: var(--accent); font-size: 11px; }
   .slot { color: var(--muted); font-size: 11px; }
   .name { font-weight: 600; margin: 2px 0 8px; min-height: 2.7em; }
   .dir { color: var(--muted); font-size: 11px; margin: 8px 0 3px; text-transform: uppercase; letter-spacing: .04em; }
@@ -68,6 +78,7 @@
   .kv { color: var(--muted); font-size: 12px; }
   .kv b { color: var(--text); font-weight: 500; }
   .note { color: var(--muted); font-size: 11px; }
+  .note a { color: var(--accent); }
   .note.warn { color: var(--warn); }
   .rng { color: var(--muted); font-size: 11px; margin-bottom: 2px; }
   .name.click { cursor: pointer; }
@@ -128,13 +139,13 @@ for (const b of document.querySelectorAll(".tabs button")) b.onclick = () => {
 };
 
 // ---- stations: their racks, updated from the event stream ----
-let gen = -1, runs = -1, updates = {}, panels = {}, last = {}; // by station name: update functions, the parameter panel, the last state
+let gen = -1, runs = -1, updates = {}, panels = {}, last = {}, ioUpdates = {}; // by station/port
 
 async function showStations() {
   const run = document.getElementById("run");
-  const list = await api("GET", "api/stations");
+  const [list, ioPorts] = await Promise.all([api("GET", "api/stations"), api("GET", "api/iolink/ports")]);
   run.replaceChildren();
-  updates = {}; panels = {};
+  updates = {}; panels = {}; ioUpdates = {};
   if (!list.length) run.append(el("p", "empty", "No station runs. Configure one under Configure."));
   for (const st of list) {
     const sec = el("section"), h = el("h2", null, st.name + " ");
@@ -142,12 +153,85 @@ async function showStations() {
     const rack = el("div", "rack"), up = updates[st.name] = [], box = el("div");
     panels[st.name] = { box, slot: null, sig: "" };
     const dapView = st.slots.find(v => v.slot === 0); // (the head module's own IO data, if any)
-    rack.append(head(st, up, dapView), ...st.slots.filter(v => v.slot !== 0).map(v => module(st.name, v, up)));
+    const ports = ioPorts.filter(p => p.station === st.name), mapped = new Set(ports.map(p => `${p.slot}.${p.subslot}`));
+    const modules = st.slots.filter(v => v.slot !== 0).map(v => ({ ...v, subs: v.subs.filter(sub => !mapped.has(`${v.slot}.${sub.subslot}`)) }));
+    rack.append(head(st, up, dapView), ...modules.filter(v => v.subs.length || !ports.some(p => p.slot === v.slot)).map(v => module(st.name, v, up)), ...ports.map(ioPortCard));
     sec.append(h, rack, box);
     run.append(sec);
   }
   run.append(el("p", "note warn", "Not a PROFINET device: a teaching and laboratory tool for higher education only. A station takes the identity of its GSDML file's device; run it only in closed laboratory networks."));
   run.append(el("p", "note", "Inputs (to the PLC) can be set here: click a bit, drag a value. Outputs (from the PLC) are dimmed while the PLC marks them invalid. A module's name shows its parameters."));
+}
+
+// ioPortCard is a simulated IO-Link device on a master's port: its process values in the units of
+// its IODD, set by hand (to the PLC) or shown (from the PLC), and its state at the port.
+function ioPortCard(port) {
+  const key = `${port.station}/${port.port}`, url = `api/iolink/ports/${encodeURIComponent(port.station)}/${port.port}`; // (a port of its master)
+  const card = el("div", "card iolink"), status = el("div", "state"), led = el("div", "led"), label = el("span");
+  status.append(led, label);
+  const post = async body => {
+    try { await api("POST", url + "/device", body); }
+    catch (e) { alert(e.message); }
+    try { ioUpdates[key]?.(await api("GET", url), true); } catch {}
+  };
+  const places = x => { const s = String(Math.abs(x)); return s.includes("e-") ? +s.split("e-")[1] : s.includes(".") ? s.length - s.indexOf(".") - 1 : 0; };
+  const decimals = ch => Math.max(places(ch.scale ?? 1), places(ch.offset || 0)); // (as many as scale and offset have: 0.1 one, 0.25 two)
+  const show = (ch, v) => v == null ? "–" : String(ch.type === "float32" ? Number(v.toPrecision(6)) : Number(v.toFixed(decimals(ch))));
+  const controls = [];
+  const signal = ch => {
+    const out = ch.dir === "out", scaled = ch.scale != null || !!ch.offset, row = el("div", "signal");
+    const name = el("span", "label", ch.name || ch.id);
+    name.title = `${ch.id} · ${ch.bitLength} bit at offset ${ch.bitOffset}`;
+    if (ch.bitLength === 1 && !scaled) { // (a switching output, a flag: a switch)
+      const sw = el(out ? "span" : "button", "switch" + (out ? " out" : "")), l = el("span", "led");
+      sw.append(l);
+      if (!out) { sw.type = "button"; sw.title = "Switch it"; sw.onclick = () => post({ values: { [ch.id]: l.classList.contains("on") ? 0 : 1 } }); }
+      row.append(sw, name);
+      controls.push((p, force) => { l.classList.toggle("on", !!p.values?.[ch.id]); if (!out) sw.disabled = !p.connected; row.classList.toggle("stale", out && !p.outputGood); });
+      return row;
+    }
+    const unit = el("span", "unit", ch.unit || "");
+    if (out) {
+      const v = el("span", "val");
+      row.append(name, v, unit);
+      controls.push(p => { v.textContent = show(ch, p.engineering?.[ch.id]); row.classList.toggle("stale", !p.outputGood); });
+      return row;
+    }
+    const input = el("input"), eng = raw => raw * (ch.scale ?? 1) + (ch.offset || 0);
+    input.type = "number"; input.step = ch.type === "float32" ? "any" : scaled && ch.scale ? String(Math.abs(ch.scale)) : "1";
+    if (ch.min != null && ch.max != null) { input.min = Math.min(eng(ch.min), eng(ch.max)); input.max = Math.max(eng(ch.min), eng(ch.max)); input.title = `${input.min} … ${input.max}`; }
+    input.onchange = () => { if (input.value !== "") post({ engineering: { [ch.id]: Number(input.value) } }); };
+    row.append(name, input, unit);
+    controls.push((p, force) => { input.disabled = !p.connected; if (force || document.activeElement !== input) input.value = show(ch, p.engineering?.[ch.id]); });
+    return row;
+  };
+  const check = (text, key, title) => {
+    const row = el("label", "row"), box = el("input");
+    box.type = "checkbox"; box.onchange = () => post({ [key]: box.checked }); box.title = title;
+    row.append(box, el("span", null, text));
+    controls.push((p, force) => { if (force || document.activeElement !== box) box.checked = !!p[key]; if (key !== "connected") box.disabled = !p.connected; });
+    return row;
+  };
+  const ins = (port.channels || []).filter(ch => ch.dir !== "out"), outs = (port.channels || []).filter(ch => ch.dir === "out");
+  const raw = el("details"), hex = el("input"), setHex = el("button", "b", "Set"), pdOut = el("div", "val");
+  hex.placeholder = "input process data, hex"; setHex.onclick = () => post({ pdIn: hex.value.trim() });
+  raw.append(el("summary", null, "Raw process data"), el("div", "dir", "to the PLC"), hex, setHex, ...(port.pdOutBits ? [el("div", "dir", "from the PLC"), pdOut] : []));
+  controls.push((p, force) => { if (force || document.activeElement !== hex) hex.value = p.pdIn; pdOut.textContent = (p.pdOut || "–") + (p.outputGood ? "" : " (invalid)"); });
+  const fb = el("a", "export", "Function block for the PLC (PLCopen XML)");
+  fb.href = url + "/plcopen.xml";
+  fb.title = "Import it in the PLC's engineering tool (its PLCopen XML import); map its InByte/OutByte pins to the port's IO data in order";
+  card.append(el("div", "slot", `IO-Link port ${port.port} · ${port.slot}.${port.subslot} · ${port.submodule}`), el("div", "name", port.name || `Device on port ${port.port}`),
+    ...(port.device ? [el("div", "kv", port.device)] : []), status,
+    ...(ins.length ? [el("div", "dir", "to the PLC"), ...ins.map(signal)] : []), ...(outs.length ? [el("div", "dir", "from the PLC"), ...outs.map(signal)] : []),
+    el("div", "dir", "at the port"), check("Device connected", "connected", "Unplug and plug the device"), check("Process data valid", "pdValid", "PQ in the port's qualifier"),
+    check(port.layout === "pqi" ? "Device error" : "Event pending", "eventPending", port.layout === "pqi" ? "DE in the port's qualifier" : "bit 2 of the status byte"), raw, fb);
+  ioUpdates[key] = (p, force = false) => {
+    led.className = "led" + (p.connected && p.pdValid ? " on" : "");
+    label.textContent = !p.connected ? "no device" : p.pdValid ? "device connected" : "connected, data invalid";
+    for (const set of controls) set(p, force);
+  };
+  ioUpdates[key](port, true);
+  return card;
 }
 
 function head(st, up, dapView) {
@@ -290,7 +374,7 @@ function ioBoxes(station, v, up) {
   const boxes = [];
   for (const sub of v.subs) {
     for (const dir of ["in", "out"]) {
-      const items = sub.items.filter(i => i.dir === dir);
+      const items = (sub.items || []).filter(i => i.dir === dir);
       if (!items.length) continue;
       const box = el("div", dir);
       box.append(el("div", "dir", dir === "in" ? "to the PLC" : "from the PLC"));
@@ -401,6 +485,7 @@ new EventSource("api/events").onmessage = async e => {
     const p = panels[name], sig = JSON.stringify([st.records, st.diagnoses]);
     if (p && p.sig !== sig) { p.sig = sig; renderParams(name).catch(() => {}); }
   }
+  for (const p of ev.iolink || []) ioUpdates[`${p.station}/${p.port}`]?.(p);
 };
 
 // ---- configuration ----
@@ -435,21 +520,51 @@ async function putRig(draft) {
   applied = sent; cfgGen = rigGen;
 }
 
-async function showConfig() {
-  for (const k in catalogs) delete catalogs[k]; // (a moved rig's relative paths name other files)
-  for (const k in dapsOf) delete dapsOf[k];
-  const c = await api("GET", "api/config");
-  cfg = structuredClone(c.config); cfgPath = c.path; cfgGen = c.gen;
-  cfg.stations ||= [];
-  applied = JSON.stringify(cfg);
-  await renderConfig();
-  applied = JSON.stringify(cfg); // (again after the form filled in what the file leaves out)
+// The configuration form: loads of the rig and renders run one after another, the form taking no
+// click until they are done; a render draws off the page and shows the form when complete (it fills
+// in defaults), so that no two meet in the draft.
+let formJobs = Promise.resolve(), holds = 0;
+const holdForm = () => { holds++; document.getElementById("cfg").inert = true; };
+const releaseForm = () => { if (--holds === 0) document.getElementById("cfg").inert = false; };
+function formJob(fn) {
+  holdForm();
+  return formJobs = formJobs.catch(() => {}).then(fn).finally(releaseForm);
+}
+// the second click of a double click on a button of the form does nothing (the form may be drawn
+// anew in between: it would act on another station)
+document.getElementById("cfg").addEventListener("click", e => { if (e.detail > 1 && e.target.closest("button")) e.stopPropagation(); }, true);
+const emptyCaches = () => { for (const k in catalogs) delete catalogs[k]; for (const k in dapsOf) delete dapsOf[k]; };
+
+// showConfig loads the rig as the server keeps it (a draft is dropped; failing, the form stays)
+function showConfig() {
+  return formJob(async () => {
+    const c = await api("GET", "api/config");
+    cfg = structuredClone(c.config); cfgPath = c.path; cfgGen = c.gen;
+    cfg.stations ||= [];
+    emptyCaches(); // (a moved rig's relative paths name other files)
+    applied = JSON.stringify(cfg);
+    await drawConfig();
+    applied = JSON.stringify(cfg); // (again after the form filled in what the file leaves out: no click came in between)
+  });
 }
 
-async function renderConfig() {
-  const root = document.getElementById("cfg");
-  root.replaceChildren();
-  const [ifs, files] = await Promise.all([api("GET", "api/interfaces"), api("GET", "api/gsdml")]);
+// renderConfig draws the draft again (an error said); fresh: the files changed (an upload replaced one)
+function renderConfig(fresh) { return formJob(() => { if (fresh) emptyCaches(); return drawConfig(); }).catch(e => alert(e.message)); }
+
+// drawConfig shows the draft's form, or why it cannot (no form of another draft stays)
+async function drawConfig() {
+  try { await drawForm(); }
+  catch (e) {
+    const box = el("div", "form"), again = el("button", "b", "Try again"), load = el("button", "b", "Load the rig as it runs");
+    again.onclick = () => renderConfig(); load.onclick = () => showConfig().catch(e => alert(e.message));
+    box.append(el("p", "kv err", "The configuration cannot be shown: " + e.message), again, load);
+    document.getElementById("cfg").replaceChildren(box);
+    throw e;
+  }
+}
+async function drawForm() {
+  const draft = cfg, root = el("div"); // (shown if the page still has this draft: Load JSON… may replace it meanwhile)
+  const [ifs, files, iodds] = await Promise.all([api("GET", "api/interfaces"), api("GET", "api/gsdml"), api("GET", "api/iodd")]);
   const rigForm = el("div", "form");
   rigForm.append(el("h2", null, "Rig"));
   const iface = el("select");
@@ -461,20 +576,50 @@ async function renderConfig() {
   const f = el("div", "field"); f.append(el("label", null, "Interface"), iface);
   rigForm.append(f, el("div", "note", `Raw Ethernet: ${ifs.backend}. A station without an address of its own answers with the interface's (give the PLC that one); one with "dcp" or an address has its own MAC and IP.` + (cfgPath ? ` File: ${cfgPath}` : "")));
   root.append(rigForm);
-  for (const [i, sc] of cfg.stations.entries()) root.append(await stationForm(sc, i, files));
+  const seen = { shown: new Set(), judged: new Set(), elsewhere: new Set() }; // (the IO-Link ports a table shows; the stations whose catalog loaded; ports listed as modules of their own)
+  for (const [i, sc] of cfg.stations.entries()) {
+    root.append(await stationForm(sc, i, files, iodds, seen));
+  }
+  // a port of no station, or one its station shows nowhere (not one of a station whose file did not
+  // load: its form says why)
+  const stationOf = p => cfg.stations.findIndex((s, i) => p.station ? p.station === (s.name || `unnamed-${i + 1}`) : cfg.stations.length === 1); // (as the server keys stations)
+  const lost = (cfg.ioLinkPorts || []).filter(p => !seen.shown.has(p) && !seen.elsewhere.has(p) && (stationOf(p) < 0 || seen.judged.has(stationOf(p))));
+  if (lost.length) {
+    const box = el("div", "form");
+    const missing = [...new Set(lost.filter(p => p.station && stationOf(p) < 0 && !/^unnamed-\d+$/.test(p.station)).map(p => p.station))]; // (an IODD tool's rig names its master)
+    box.append(el("h2", null, "IO-Link ports the page cannot show"), el("div", "note warn", "Their station is not in the rig, or it has no IO-Link module (plug it), or their port or subslot is not one of its IO-Link ports: the rig does not run with them. Correct the station or the rig file, or remove them." + (missing.length ? " A button below adds the master they name (then choose its GSDML file from its vendor)." : "")));
+    for (const p of lost) {
+      const row = el("div", "row"), rm = el("button", "b", "✕");
+      rm.onclick = () => { cfg.ioLinkPorts = cfg.ioLinkPorts.filter(x => x !== p); if (!cfg.ioLinkPorts.length) delete cfg.ioLinkPorts; renderConfig(); };
+      row.append(rm, el("span", null, `port ${p.port}${p.station ? " of " + p.station : ""}${p.slot ? `, ${p.slot}.${p.subslot || p.port + 1}` : ""}: ${p.iodd || p.name || "channels in the rig"}`));
+      box.append(row);
+    }
+    if (missing.length) {
+      const adds = el("div", "actions");
+      for (const name of missing) {
+        const b = el("button", "b", `Add their master ${name}`);
+        b.onclick = () => { if (!cfg.stations.some(s => s.name === name)) { nameSolePorts(); cfg.stations.push({ name, ip: "dcp", gsdml: "", slots: {} }); } renderConfig(); }; // (its file to choose; one named so meanwhile is it)
+        adds.append(b);
+      }
+      box.append(adds);
+    }
+    root.append(box);
+  }
   const acts = el("div", "actions");
-  const btn = (text, fn, primary) => { const b = el("button", "b" + (primary ? " primary" : ""), text); b.onclick = () => fn().catch(e => alert(e.message)); return b; };
+  // hold: the form takes no click while it acts (an edit meanwhile would be lost to the reload); not around a file dialog
+  const btn = (text, fn, primary, hold) => { const b = el("button", "b" + (primary ? " primary" : ""), text); b.onclick = () => { if (hold) holdForm(); fn().catch(e => alert(e.message)).finally(() => { if (hold) releaseForm(); }); }; return b; };
   acts.append(
-    btn("Add station", async () => { cfg.stations.push({ name: `station-${cfg.stations.length + 1}`, ip: "dcp" /* (an address of its own: the computer's is its soft PLC's) */, gsdml: files[0] || "", slots: {} }); renderConfig(); }),
+    btn("Add station", async () => { nameSolePorts(); cfg.stations.push({ name: freeName("station"), ip: "dcp" /* (an address of its own: the computer's is its soft PLC's) */, gsdml: files[0] || "", slots: {} }); renderConfig(); }),
     btn("Apply", async () => {
       try { await putRig(cfg); }
-      catch (e) { if (e.status === 422) throw new Error("Applied, but it does not run: " + e.message); throw e; }
+      catch (e) { if (e.status === 422) { await showConfig(); throw new Error("Applied, but it does not run: " + e.message); } throw e; }
+      await showConfig(); // (the rig as the server keeps it)
       document.querySelector('[data-tab="run"]').click();
-    }, true),
-    btn("Discard changes", async () => showConfig()),
+    }, true, true),
+    btn("Discard changes", async () => showConfig(), false, true),
     btn("Save", async () => {
       if (JSON.stringify(cfg) !== applied) { // (unchanged: the running stations stay connected)
-        try { await putRig(cfg); } catch (e) { if (e.status === 409) return; if (e.status !== 422) throw e; }
+        try { await putRig(cfg); await showConfig(); } catch (e) { if (e.status === 409) return; if (e.status !== 422) throw e; await showConfig(); }
       }
       const path = cfgPath || prompt("Save the rig to which file?", "rig.json");
       if (!path) return;
@@ -490,23 +635,40 @@ async function renderConfig() {
       const now = (await api("GET", "api/config")).gen;
       if (dir(r.path) !== dir(cfgPath) || now !== cfgGen) await showConfig(); // (the page shows what was saved: a new folder rewrote the GSDML paths, or the rig was another's)
       cfgPath = r.path;
-    }),
+    }, false, true),
     btn("Download JSON", async () => { const a = el("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(cfg, null, 2)], { type: "application/json" })); a.download = "rig.json"; a.click(); }),
-    btn("Load JSON…", async () => pick(".json", async file => { cfg = JSON.parse(await file.text()); cfg.stations ||= []; renderConfig(); })),
-    btn("Upload GSDML…", async () => pick(".xml,.zip", async file => { await api("POST", "api/gsdml?name=" + encodeURIComponent(file.name), file); renderConfig(); })),
+    btn("Load JSON…", async () => pick(".json", async file => { const c = JSON.parse(await file.text()); if (!c || typeof c !== "object" || Array.isArray(c)) throw new Error(file.name + " is no rig"); cfg = c; cfg.stations ||= []; renderConfig(); })),
+    btn("Upload GSDML…", async () => pick(".xml,.zip", async file => { await api("POST", "api/gsdml?name=" + encodeURIComponent(file.name), file); renderConfig(true); })),
+    btn("Upload IODD…", async () => pick(".xml,.zip", async file => { await api("POST", "api/iodd?name=" + encodeURIComponent(file.name), file); renderConfig(); })),
   );
   root.append(acts);
+  if (draft === cfg) document.getElementById("cfg").replaceChildren(...root.childNodes);
 }
 
 function pick(accept, fn) {
-  return new Promise((ok, no) => { const i = el("input"); i.type = "file"; i.accept = accept; i.onchange = () => i.files[0] ? fn(i.files[0]).then(ok, no) : ok(); i.click(); });
+  return new Promise((ok, no) => { const i = el("input"); i.type = "file"; i.accept = accept; i.onchange = () => { if (!i.files[0]) return ok(); holdForm(); fn(i.files[0]).finally(releaseForm).then(ok, no); }; i.oncancel = () => ok(); // (the form held while the file is taken, not while the dialog is open)
+    i.click(); });
 }
 
-async function stationForm(sc, index, files) {
+// freeName is the first prefix-N no station has (ports find their station by its name)
+const freeName = prefix => { for (let n = 1; ; n++) if (!cfg.stations.some(s => s.name === `${prefix}-${n}`)) return `${prefix}-${n}`; };
+// nameSolePorts names the only station in its IO-Link ports that leave it out, before a second comes
+const nameSolePorts = () => { if (cfg.stations.length === 1) for (const p of cfg.ioLinkPorts || []) p.station ||= cfg.stations[0].name || "unnamed-1"; };
+const fileName = f => f.split(/[\/\\]/).pop();
+
+async function stationForm(sc, index, files, iodds, seen) {
   const box = el("div", "form");
   const field = (label, input) => { const f = el("div", "field"); f.append(el("label", null, label), input); box.append(f); return input; };
   box.append(el("h2", null, `Station ${index + 1}`));
-  const name = field("Name", el("input")); name.value = sc.name || ""; name.oninput = () => sc.name = name.value.trim();
+  const skey = () => sc.name || `unnamed-${index + 1}`; // (as the server names a station without a name: after a factory reset)
+  const mine = p => p.station ? p.station === sc.name || p.station === skey() : cfg.stations.length === 1; // (an IO-Link port of this station)
+  const myPorts = (cfg.ioLinkPorts || []).filter(mine);
+  const dropPorts = keep => { cfg.ioLinkPorts = (cfg.ioLinkPorts || []).filter(p => !mine(p) || keep(p)); if (!cfg.ioLinkPorts.length) delete cfg.ioLinkPorts; };
+  const name = field("Name", el("input")); name.value = sc.name || "";
+  name.oninput = () => { // (its IO-Link ports name it, whatever is typed in between)
+    sc.name = name.value.trim();
+    for (const p of myPorts) p.station = skey();
+  };
   name.placeholder = "empty: a new device, which the PLC or an engineering tool names by DCP";
   name.title = "The device name the PLC knows it by";
   const ipf = field("Address", el("input")); ipf.value = sc.ip || "";
@@ -516,43 +678,65 @@ async function stationForm(sc, index, files) {
   macf.placeholder = "with an address of its own: made from its name when empty";
   macf.oninput = () => { const v = macf.value.trim(); if (v) sc.mac = v; else delete sc.mac; };
   const file = field("GSDML", el("select"));
-  for (const f of new Set([...files, sc.gsdml].filter(Boolean))) file.append(new Option(f.split("/").pop(), f));
+  for (const f of new Set([...files, sc.gsdml].filter(Boolean))) file.append(new Option(fileName(f), f));
   file.value = sc.gsdml || "";
-  file.onchange = () => { sc.gsdml = file.value; sc.dap = ""; sc.slots = {}; delete sc.ports; renderConfig(); };
-  const removable = () => { const del = el("button", "b", "Remove station"), acts = el("div", "actions"); del.onclick = () => { cfg.stations.splice(index, 1); renderConfig(); }; acts.append(del); box.append(acts); return box; };
-  if (!sc.gsdml) { box.append(el("p", "empty", "Upload a GSDML file (Upload GSDML…), or a zip of one.")); return removable(); }
+  file.onchange = () => { sc.gsdml = file.value; sc.dap = ""; sc.slots = {}; delete sc.ports; delete sc.submodules; renderConfig(); };
+  const remove = () => {
+    dropPorts(() => false);
+    for (let j = index + 1; j < cfg.stations.length; j++) if (!cfg.stations[j].name) // (an unnamed station after it is one place up: its key with it)
+      for (const p of cfg.ioLinkPorts || []) if (p.station === `unnamed-${j + 1}`) p.station = `unnamed-${j}`;
+    cfg.stations.splice(index, 1); renderConfig();
+  };
+  const removable = () => { const del = el("button", "b", "Remove station"), acts = el("div", "actions"); del.onclick = remove; acts.append(del); box.append(acts); return box; };
+  if (!sc.gsdml) { box.append(el("p", "empty", (myPorts.length ? `Choose the GSDML file of the IO-Link master its ${myPorts.length > 1 ? "ports" : "port"} ${myPorts.map(p => p.port).join(", ")} ${myPorts.length > 1 ? "are" : "is"} on (Upload GSDML… adds one).` : "Upload a GSDML file (Upload GSDML…), or a zip of one."))); return removable(); }
   const dap = field("Head module", el("select"));
   let list;
-  try { list = dapsOf[sc.gsdml] ||= await api("GET", "api/gsdml/daps?file=" + encodeURIComponent(sc.gsdml)); }
+  try { list = dapsOf[sc.gsdml] || await api("GET", "api/gsdml/daps?file=" + encodeURIComponent(sc.gsdml)); dapsOf[sc.gsdml] ||= list; }
   catch (e) { box.append(el("p", "kv err", e.message)); return removable(); }
   for (const d of list) dap.append(new Option(d.name === d.id ? d.id : `${d.name}  (${d.id})`, d.id));
   sc.dap ||= list[0]?.id || ""; dap.value = sc.dap;
-  dap.onchange = () => { sc.dap = dap.value; sc.slots = {}; delete sc.ports; renderConfig(); };
+  dap.onchange = () => { sc.dap = dap.value; sc.slots = {}; delete sc.ports; delete sc.submodules; renderConfig(); };
   const dapSlots = (list.find(d => d.id === sc.dap) || {}).slots; // (the slots the head module has)
   const key = sc.gsdml + "|" + sc.dap;
   if (![...dap.options].some(o => o.value === sc.dap)) dap.append(new Option(`${sc.dap}  (not in the file)`, sc.dap)), dap.value = sc.dap;
   let cat;
-  try { cat = catalogs[key] ||= await api("GET", `api/gsdml/catalog?file=${encodeURIComponent(sc.gsdml)}&dap=${encodeURIComponent(sc.dap)}`); }
+  try { cat = catalogs[key] || await api("GET", `api/gsdml/catalog?file=${encodeURIComponent(sc.gsdml)}&dap=${encodeURIComponent(sc.dap)}`); catalogs[key] ||= cat; }
   catch (e) { box.append(el("p", "kv err", e.message)); return removable(); } // (choose another head module, or remove the station)
+  seen.judged.add(index);
   const t = el("table"), hr = el("tr");
   hr.append(el("th", null, "Slot"), el("th", null, "Module"), el("th", null, "Full scale"), el("th"));
   t.append(hr);
   sc.slots ||= {};
-  const slots = Object.keys(sc.slots).map(Number).sort((a, b) => a - b);
+  const fixedAt = {}; // (the modules the file fixes: shown, not written into the rig; a new file may fix another)
+  for (const m of cat.modules.filter(m => m.fixed)) {
+    for (let s = 1; s <= Math.min(topOf(m.fixed), 256); s++) if (inList(m.fixed, s)) fixedAt[s] = m.name;
+  }
+  const moduleAt = s => sc.slots[s] ?? fixedAt[s];
+  const clearSlotSubmodules = slot => { for (const k of Object.keys(sc.submodules || {})) if (k.startsWith(`${slot}.`)) delete sc.submodules[k]; };
+  const slots = [...new Set([...Object.keys(sc.slots), ...Object.keys(fixedAt)].map(Number))].sort((a, b) => a - b);
+  const isIOLink = s => cat.modules.some(m => m.name === moduleAt(s) && m.submodules?.some(c => c.iolink));
+  const firstIOLink = slots.find(isIOLink); // (a port that names no slot is the lowest IO-Link module's, port n in subslot n+1)
+  const portSlot = p => p.slot || firstIOLink; // (as the server places a port without a slot)
+  const pin = () => { if (firstIOLink) for (const p of myPorts) if (!p.slot) { p.slot = firstIOLink; p.subslot ||= p.port + 1; } }; // (before the modules change: the ports stay where they are)
   for (const s of slots) {
     const tr = el("tr"), n = el("input"), sel = el("select"), fs = el("input"), rm = el("button", "b", "✕");
     n.type = "number"; n.min = 1; n.value = s;
     n.onchange = () => {
       const v = +n.value;
       if (dapSlots && !inList(dapSlots, v)) alert(`The head module has no slot ${v} (its slots: ${dapSlots}).`);
+      else if (v in fixedAt) alert(`The file fixes ${fixedAt[v]} in slot ${v}.`);
       else if (v >= 1 && !(v in sc.slots)) {
+        if (isIOLink(s)) pin(); // (the first IO-Link module may change)
         sc.slots[v] = sc.slots[s]; delete sc.slots[s];
         if (sc.fullScale?.[s]) { sc.fullScale[v] = sc.fullScale[s]; delete sc.fullScale[s]; }
+        for (const [k, id] of Object.entries(sc.submodules || {})) if (k.startsWith(`${s}.`)) { sc.submodules[`${v}.${k.split(".")[1]}`] = id; delete sc.submodules[k]; }
+        for (const p of myPorts) if (portSlot(p) === s) { p.subslot ||= p.port + 1; p.slot = v; } // (its devices move along)
       }
       renderConfig();
     };
-    for (const m of cat.modules.filter(m => allowedIn(m.slots, s) || m.name === sc.slots[s])) sel.append(new Option(`${m.name}  (${m.in} in, ${m.out} out)`, m.name));
-    sel.value = sc.slots[s]; sel.onchange = () => sc.slots[s] = sel.value;
+    for (const m of cat.modules.filter(m => allowedIn(m.slots, s) || m.name === moduleAt(s))) sel.append(new Option(m.submodules?.length ? `${m.name}  (port submodules selectable)` : `${m.name}  (${m.in} in, ${m.out} out)`, m.name));
+    const dropSlotPorts = to => { if (isIOLink(s) || to && cat.modules.some(m => m.name === to && m.submodules?.some(c => c.iolink))) pin(); if (isIOLink(s)) dropPorts(p => p.slot !== s); }; // (pinned when the first IO-Link module may change) // (an IO-Link module's ports go with it; the others' stay where they are)
+    sel.value = moduleAt(s); sel.onchange = () => { dropSlotPorts(sel.value); clearSlotSubmodules(s); sc.slots[s] = sel.value; renderConfig(); };
     // the raw value at the end of the nominal range of the module's analog channels (empty: 27648)
     fs.type = "number"; fs.min = 1; fs.max = 32767; fs.placeholder = "27648"; fs.value = sc.fullScale?.[s] || "";
     fs.title = "The raw value at the end of the nominal range of this module's analog channels; empty: 27648";
@@ -561,11 +745,56 @@ async function stationForm(sc, index, files) {
       if (fs.value === "") delete sc.fullScale[s]; else sc.fullScale[s] = +fs.value;
       if (!Object.keys(sc.fullScale).length) delete sc.fullScale;
     };
-    rm.onclick = () => { delete sc.slots[s]; if (sc.fullScale) { delete sc.fullScale[s]; if (!Object.keys(sc.fullScale).length) delete sc.fullScale; } renderConfig(); };
+    rm.onclick = () => { dropSlotPorts(); clearSlotSubmodules(s); delete sc.slots[s]; if (sc.fullScale) { delete sc.fullScale[s]; if (!Object.keys(sc.fullScale).length) delete sc.fullScale; } renderConfig(); };
+    if (cat.modules.some(m => m.name === moduleAt(s) && inList(m.fixed, s))) { n.disabled = true; sel.disabled = true; rm.disabled = true; rm.title = "Fixed by the GSDML"; }
     const a = el("td", "n"), b = el("td"), f = el("td", "n"), c = el("td"); a.append(n); b.append(sel); f.append(fs); c.append(rm);
     tr.append(a, b, f, c); t.append(tr);
   }
   box.append(t);
+  for (const s of slots) {
+    const choices = cat.modules.find(m => m.name === moduleAt(s))?.submodules || [];
+    if (!choices.length) continue;
+    const subslots = [...new Set(choices.flatMap(c => { const out = []; for (let n = 1; n <= Math.min(256, topOf(c.subslots)); n++) if (inList(c.subslots, n)) out.push(n); return out; }))].sort((a, b) => a - b);
+    const setSub = (position, id) => { sc.submodules ||= {}; if (id == null) delete sc.submodules[position]; else sc.submodules[position] = id; if (!Object.keys(sc.submodules).length) delete sc.submodules; };
+    if (choices.some(c => c.iolink)) {
+      // port n in subslot n+1, as the profile numbers them; a later module's ports go on from the
+      // ports of the modules before it (port numbers are the station's)
+      const base = slots.filter(x => x < s && isIOLink(x)).reduce((n, x) => n + Math.max(0, ...(cat.modules.find(m => m.name === moduleAt(x))?.submodules || []).map(c => topOf(c.subslots) - 1)), 0);
+      box.append(ioLinkPorts(sc, skey, s, subslots.filter(n => n >= 2), choices, iodds, p => mine(p) && portSlot(p) === s, setSub, base, seen.shown, firstIOLink));
+      continue;
+    }
+    box.append(el("div", "dir", `Slot ${s}: selectable submodules`));
+    const subs = el("table"), header = el("tr");
+    header.append(el("th", null, "Subslot"), el("th", null, "Submodule")); subs.append(header);
+    for (const sub of subslots) {
+      const available = choices.filter(c => inList(c.subslots, sub)), position = `${s}.${sub}`;
+      const fixedHere = available.find(c => inList(c.fixed, sub)), usedHere = available.find(c => inList(c.used, sub));
+      const select = el("select");
+      select.append(new Option(usedHere ? `the file's choice (${usedHere.name})` : "empty", "\u0000"));
+      if (usedHere) select.append(new Option("empty", ""));
+      for (const c of available) select.append(new Option(`${c.name} (${c.in} in, ${c.out} out)`, c.id));
+      const selected = sc.submodules?.[position];
+      if (selected && !available.some(c => c.id === selected)) select.append(new Option(`${selected} (not in the file)`, selected));
+      select.value = selected ?? "\u0000";
+      if (fixedHere) { select.value = fixedHere.id; select.disabled = true; select.title = "Fixed by the GSDML"; }
+      select.onchange = () => setSub(position, select.value === "\u0000" ? null : select.value);
+      const row = el("tr"), label = el("td", null, position), picker = el("td");
+      picker.append(select); row.append(label, picker); subs.append(row);
+    }
+    box.append(subs);
+  }
+  // the station's IO-Link ports in a module of their own (one with no IO-Link port submodules): listed here, to remove
+  const elsewhere = myPorts.filter(p => !seen.shown.has(p) && p.slot && p.subslot && cat.modules.some(m => m.name === moduleAt(p.slot) && (!m.submodules?.length || !isIOLink(p.slot) && sc.submodules?.[`${p.slot}.${p.subslot || p.port + 1}`] != null))); // (as the server takes them: a module without choices, or a submodule the rig names)
+  for (const p of elsewhere) seen.elsewhere.add(p);
+  if (elsewhere.length) {
+    box.append(el("div", "dir", "IO-Link ports in modules of their own"), el("div", "note warn", "The rig puts each device's data into the module in its slot as it is: an IO-Link master's port module, or any other module all the same. Check the slot, or remove the port."));
+    for (const p of elsewhere) {
+      const row = el("div", "row"), rm = el("button", "b", "✕");
+      rm.onclick = () => { dropPorts(x => x !== p); renderConfig(); };
+      row.append(rm, el("span", null, `port ${p.port}, ${p.slot}.${p.subslot || p.port + 1}: ${p.iodd || p.name || "channels in the rig"}`));
+      box.append(row);
+    }
+  }
   const fixed = cat.modules.filter(m => m.fixed);
   if (fixed.length) box.append(el("div", "note", "Fixed by the file (plugged without naming them): " + fixed.map(m => `slot ${m.fixed}: ${m.name}`).join(", ")));
   // a port submodule per subslot: the file's choice, none, or one the file allows there
@@ -584,20 +813,92 @@ async function stationForm(sc, index, files) {
     };
   }
   const acts = el("div", "actions"), add = el("button", "b", "Add module"), del = el("button", "b", "Remove station");
-  add.onclick = () => {
+  const nextSlot = () => {
     const anywhere = cat.modules.some(m => !(m.slots || "").trim());
     const top = Math.min(anywhere ? 0x7fff : Math.max(0, ...cat.modules.map(m => topOf(m.slots))), dapSlots ? topOf(dapSlots) : 0x7fff);
     for (let s = 1; s <= top; s++) { // (the first free slot of the head module some module may take)
       if (s in sc.slots || fixed.some(m => inList(m.fixed, s)) || dapSlots && !inList(dapSlots, s)) continue;
       const m = cat.modules.find(m => allowedIn(m.slots, s));
-      if (m) { sc.slots[s] = m.name; return renderConfig(); }
+      if (m) return [s, m.name];
     }
-    alert("No free slot takes a module.");
+    return null;
   };
-  del.onclick = () => { cfg.stations.splice(index, 1); renderConfig(); };
-  acts.append(add, del);
+  add.onclick = () => { const next = nextSlot(); if (next) { if (cat.modules.some(m => m.name === next[1] && m.submodules?.some(c => c.iolink))) pin(); sc.slots[next[0]] = next[1]; renderConfig(); } };
+  del.onclick = remove;
+  if (nextSlot()) acts.append(add);
+  acts.append(del);
   box.append(acts, el("div", "note", `${cat.station} · ${cat.vendor} · ${cat.order} · ${cat.modules.length} modules`));
   return box;
+}
+// ioLinkPorts is a station's IO-Link module as a table of its ports: per port the device (an
+// IODD of the library, uploaded here if need be) and the port's submodule, which by default is the
+// smallest that fits the device (the server chooses it at each start). The first IO-Link module's
+// port n is subslot n+1; a second module's ports go on from base and name their slot and subslot.
+function ioLinkPorts(sc, skey, slot, subslots, choices, iodds, mine, setSub, base, shown, first) {
+  const wrap = el("div");
+  wrap.append(el("div", "dir", `Slot ${slot}: IO-Link ports`));
+  const t = el("table"), hr = el("tr");
+  hr.append(el("th", null, "Port"), el("th", null, "IO-Link device (IODD)"), el("th", null, "Port submodule"), el("th", null, "Process data"));
+  t.append(hr);
+  const ports = () => (cfg.ioLinkPorts ||= []);
+  const bytes = bits => Math.ceil((bits || 0) / 8);
+  for (const sub of subslots) {
+    const position = `${slot}.${sub}`;
+    const entry = (cfg.ioLinkPorts || []).find(p => mine(p) && (p.subslot || p.port + 1) === sub); // (mine: this module's)
+    if (entry) shown.add(entry);
+    let n = entry ? entry.port : base + sub - 1;
+    while (!entry && (cfg.ioLinkPorts || []).some(p => p.port === n && (p.station ? p.station === skey() || p.station === sc.name : cfg.stations.length === 1))) n++; // (a number once per station)
+    const device = el("select"), picker = el("select"), info = el("td", "kv");
+    device.append(new Option("no device", ""));
+    for (const f of iodds) {
+      const o = new Option(f.error ? `${fileName(f.path)} (unreadable: ${f.error})` : `${f.deviceName} · ${f.vendorName}  (${fileName(f.path)})`, f.path);
+      o.disabled = !!f.error; device.append(o);
+    }
+    if (entry && !entry.iodd) device.append(new Option(`${entry.name || "device"} (channels in the rig)`, "\u0001"));
+    else if (entry && !iodds.some(f => f.path === entry.iodd)) device.append(new Option(`${entry.iodd} (not found)`, entry.iodd));
+    device.append(new Option("Upload an IODD…", "\u0002"));
+    device.value = !entry ? "" : entry.iodd || "\u0001";
+    const choose = path => {
+      cfg.ioLinkPorts = ports().filter(p => p !== entry);
+      if (path) cfg.ioLinkPorts.push({ port: n, station: skey(), ...(slot !== first || sub !== n + 1 ? { slot, subslot: sub } : {}), ...(entry?.format ? { format: entry.format } : {}), iodd: path }); // (in the first IO-Link module, port n in subslot n+1, it follows that module)
+      if (!cfg.ioLinkPorts.length) delete cfg.ioLinkPorts;
+      setSub(position, null); // (the port's submodule follows the device)
+      renderConfig();
+    };
+    device.onchange = () => {
+      if (device.value === "\u0002") { device.value = !entry ? "" : entry.iodd || "\u0001"; pick(".xml,.zip", async file => { const r = await api("POST", "api/iodd?name=" + encodeURIComponent(file.name), file); choose(r.path); }).catch(e => { alert(e.message); renderConfig(); }); } // (shown as before: the option, cancelled, may be chosen again)
+      else if (device.value !== "\u0001") choose(device.value);
+    };
+    const available = choices.filter(c => inList(c.subslots, sub));
+    const f = entry?.iodd && iodds.find(f => f.path === entry.iodd && !f.error);
+    const v = f && !entry.channels?.length && (f.variants.find(v => v.id === entry.variant) || f.variants[0]); // (as the server takes it: the rig's own channels first)
+    const known = entry && (v || !entry.iodd || entry.channels?.length);
+    const inB = bytes(entry?.pdInBits || v?.inBits), outB = bytes(entry?.pdOutBits || v?.outBits);
+    const fits = known && available.filter(c => c.iolink && c.in >= inB + 1 && c.out >= outB).sort((a, b) => a.in + a.out - b.in - b.out)[0];
+    const used = available.find(c => inList(c.fixed, sub) || inList(c.used, sub));
+    picker.append(new Option(entry ? `the smallest that fits${!known ? " (the IODD cannot be read)" : fits ? ": " + fits.name : " (none does)"}` : used ? `the file's choice (${used.name})` : "empty", "\u0000"));
+    if (!entry && used) picker.append(new Option("empty", ""));
+    for (const c of available) picker.append(new Option(`${c.name} (${c.in} in, ${c.out} out)`, c.id));
+    picker.value = sc.submodules?.[position] ?? "\u0000";
+    picker.onchange = () => setSub(position, picker.value === "\u0000" ? null : picker.value);
+    if (known) {
+      info.append(`${inB} in, ${outB} out`);
+      const c = available.find(c => c.id === sc.submodules?.[position]);
+      if (c && (c.in < inB + 1 || c.out < outB)) info.append(el("div", "kv err", `too small: the device needs ${inB + 1} in (with the PQI), ${outB} out`));
+      if (v && f.variants.length > 1) {
+        const vs = el("select");
+        for (const x of f.variants) vs.append(new Option(`${x.id} (${bytes(x.inBits)} in, ${bytes(x.outBits)} out)`, x.id));
+        vs.value = v.id; vs.title = "The device's process data layout";
+        vs.onchange = () => { entry.variant = vs.value; setSub(position, null); renderConfig(); };
+        info.append(vs);
+      }
+    }
+    const row = el("tr"), a = el("td", null, `${n}`), b = el("td"), c = el("td");
+    a.title = `subslot ${position}`; b.append(device); c.append(picker);
+    row.append(a, b, c, info); t.append(row);
+  }
+  wrap.append(t, el("div", "note", "Choose a device's IODD for a port: its process data, names and units come from it, and the port takes the smallest submodule that fits (or the one you choose). In the PLC's configuration, plug the same port submodules."));
+  return wrap;
 }
 if (location.hash === "#configure") document.querySelector('[data-tab="cfg"]').click(); // (after every binding above)
 

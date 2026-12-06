@@ -618,6 +618,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../how-to/iolink.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Simulate IO-Link devices
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../how-to/connection-losses.html" class="md-nav__link">
         
   
@@ -1268,7 +1296,8 @@
 <p><code>GET /api/events</code> is a stream of server-sent events. Each event is the whole picture, as JSON:</p>
 <div class="highlight"><pre><span></span><code><span class="p">{</span><span class="w"> </span><span class="nt">&quot;gen&quot;</span><span class="p">:</span><span class="w"> </span><span class="mi">3</span><span class="p">,</span><span class="w"> </span><span class="nt">&quot;runs&quot;</span><span class="p">:</span><span class="w"> </span><span class="mi">5</span><span class="p">,</span><span class="w"> </span><span class="nt">&quot;error&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;&quot;</span><span class="p">,</span><span class="w"> </span><span class="nt">&quot;stations&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">&quot;rio-1&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">&quot;conn&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">&quot;state&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;Data&quot;</span><span class="w"> </span><span class="p">},</span><span class="w"> </span><span class="nt">&quot;in&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">{},</span><span class="w"> </span><span class="nt">&quot;out&quot;</span><span class="p">:</span><span class="w"> </span><span class="p">{}</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="p">}</span>
 </code></pre></div>
-<p><code>stations</code> holds each station's <a href="api.html#a-stations-state">state</a>. An event comes on every change,
+<p><code>stations</code> holds each station's <a href="api.html#a-stations-state">state</a>, <code>iolink</code> each IO-Link port's state
+as <code>GET /api/iolink/ports</code> gives it (an empty list without ports). An event comes on every change,
 at most every 50 ms. A new <code>gen</code> means a new rig. A new <code>runs</code> alone means the same rig started
 again: its interface was not ready or went away, and the stations are tried again every 3 s.</p>
 <h2 id="standard-output">Standard output<a class="headerlink" href="#standard-output" title="Permanent link">&para;</a></h2>

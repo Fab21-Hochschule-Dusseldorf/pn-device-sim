@@ -618,6 +618,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../how-to/iolink.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Simulate IO-Link devices
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../how-to/connection-losses.html" class="md-nav__link">
         
   
@@ -1389,7 +1417,9 @@ streams of frames, one each way.</p>
 cycles, it ends the connection. With a cycle of 4 ms and a factor of 3, a gap of 12 ms is enough.</p>
 <ul>
 <li>The station watches the PLC's outputs. When they stay away, the station ends the connection and
-  its card says "consumer data hold timer expired".</li>
+  its card says "consumer data hold timer expired". It starts watching with the PLC's first output
+  frame: a soft PLC whose application was just started sends its first outputs a while after the
+  connection is up.</li>
 <li>The PLC watches the station's inputs. When they stay away, the PLC ends the connection and shows
   the reason itself (in the engineering tool: the device's status and the log).</li>
 </ul>
@@ -1427,8 +1457,8 @@ data hold time. When the connection ends abnormally, the card keeps the gaps up 
 <td>pn-device-sim (or its computer)</td>
 </tr>
 <tr>
-<td>both small, and still "consumer data hold timer expired"</td>
-<td>frames lost on the way (network, adapter, driver)</td>
+<td>PLC → station small, and still "consumer data hold timer expired"</td>
+<td>the PLC stopped sending: it was stopped or got a download, or the network was cut; else frames lost on the way</td>
 </tr>
 <tr>
 <td>both small, and the PLC ends the connection</td>

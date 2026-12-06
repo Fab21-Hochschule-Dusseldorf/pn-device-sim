@@ -5,8 +5,12 @@ package main
 // in its IO data.
 
 import (
+	"cmp"
+	"encoding/binary"
+	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -15,6 +19,7 @@ import (
 
 	"github.com/otfabric/go-profinet/gsdml"
 	"github.com/otfabric/go-profinet/model"
+	"github.com/otfabric/go-profinet/pnio"
 )
 
 // Parsed files by path, as long as the file is unchanged: a vendor's file can be tens of
@@ -29,7 +34,16 @@ type cachedDoc struct {
 	doc *gsdml.Document
 }
 
+// removedMaster is the GSDML path of 0.2.0's own IO-Link master, in rigs of 0.2.0.
+const removedMaster = "builtin:iolink-master"
+
 func parseFile(path string) (*gsdml.Document, error) {
+	if path == "" {
+		return nil, errors.New("no GSDML file chosen")
+	}
+	if path == removedMaster {
+		return nil, errors.New("pn-device-sim's own IO-Link master is gone since 0.2.1 (its GSDML file had another's vendor ID): use the GSDML file of a real IO-Link master")
+	}
 	st, err := os.Stat(path)
 	if err != nil {
 		return nil, err
@@ -76,13 +90,113 @@ func daps(doc *gsdml.Document) []DAP {
 
 // Module is a module of a head module's catalog.
 type Module struct {
-	Name  string `json:"name"`
-	Ident uint32 `json:"ident"`
-	Slots string `json:"slots"`           // the slots it may take, a GSDML value list
-	Fixed string `json:"fixed,omitempty"` // the slots it is fixed in
-	In    int    `json:"in"`              // IO data bytes, all submodules
-	Out   int    `json:"out"`
-	Info  string `json:"info,omitempty"`
+	Name       string            `json:"name"`
+	Ident      uint32            `json:"ident"`
+	Slots      string            `json:"slots"`           // the slots it may take, a GSDML value list
+	Fixed      string            `json:"fixed,omitempty"` // the slots it is fixed in
+	In         int               `json:"in"`              // IO data bytes, all submodules
+	Out        int               `json:"out"`
+	Info       string            `json:"info,omitempty"`
+	Submodules []SubmoduleChoice `json:"submodules,omitempty"`
+}
+
+// SubmoduleChoice is a selectable submodule of a module (its GSDML UseableSubmodules): one IO-Link
+// port's process data width, for example (an eight-port master takes them in subslots 2..9).
+type SubmoduleChoice struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Subslots string `json:"subslots"`        // the subslots it may take, a GSDML value list
+	Fixed    string `json:"fixed,omitempty"` // the subslots the file fixes it in
+	Used     string `json:"used,omitempty"`  // the subslots it takes when the configuration names none
+	In       int    `json:"in"`              // IO data bytes
+	Out      int    `json:"out"`
+	IOLink   bool   `json:"iolink,omitempty"` // an IO-Link port (API 0x4E01, the profile's): data, then the PQI byte
+}
+
+// apiIOLink is the API of IO-Link ports in PROFINET (the IO-Link integration profile).
+const apiIOLink = 0x4E01
+
+// subChoice is a selectable submodule with its GSDML item.
+type subChoice struct {
+	SubmoduleChoice
+	item *gsdml.SubmoduleItem
+}
+
+// useable are the selectable submodules of the module with the ident (none for a module without
+// UseableSubmodules). A reference the file cannot resolve, or an item whose IO data it cannot
+// size, is left out: the module's other choices stay usable.
+func useable(doc *gsdml.Document, moduleIdent uint32) []subChoice {
+	ap := doc.ProfileBody.ApplicationProcess
+	if ap.ModuleList == nil || ap.SubmoduleList == nil {
+		return nil
+	}
+	var mi *gsdml.ModuleItem
+	for _, candidate := range ap.ModuleList.ModuleItems {
+		if ident, _ := gsdml.ParseUint32(candidate.ModuleIdentNumber); ident == moduleIdent {
+			mi = candidate
+			break
+		}
+	}
+	if mi == nil || mi.UseableSubmodules == nil {
+		return nil
+	}
+	byID := map[string]*gsdml.SubmoduleItem{}
+	for _, si := range ap.SubmoduleList.SubmoduleItems {
+		byID[si.ID] = si
+	}
+	size := func(dis []*gsdml.DataItem) (int, bool) {
+		n := 0
+		for _, di := range dis {
+			k, err := gsdml.DataItemSize(di.DataType, di.Length)
+			if err != nil {
+				return 0, false
+			}
+			n += k
+		}
+		return n, true
+	}
+	var out []subChoice
+	for _, ref := range mi.UseableSubmodules.SubmoduleItemRefs {
+		si := byID[ref.SubmoduleItemTarget]
+		if si == nil {
+			continue
+		}
+		c := subChoice{SubmoduleChoice{ID: si.ID, Name: si.ID, Subslots: ref.AllowedInSubslots, Fixed: ref.FixedInSubslots, Used: ref.UsedInSubslots}, si}
+		if c.Subslots == "" { // (not given: where it is used or fixed, else any of the module's subslots)
+			c.Subslots = strings.Trim(ref.UsedInSubslots+" "+ref.FixedInSubslots, " ")
+		}
+		if c.Subslots == "" {
+			c.Subslots = cmp.Or(mi.PhysicalSubslots, "1..32767")
+		}
+		if si.ModuleInfo != nil && si.ModuleInfo.Name != nil {
+			c.Name = cmp.Or(doc.Text(si.ModuleInfo.Name.TextID), si.ID)
+		}
+		if si.IOData != nil {
+			ok := true
+			if si.IOData.Input != nil {
+				c.In, ok = size(si.IOData.Input.DataItems)
+			}
+			if si.IOData.Output != nil && ok {
+				c.Out, ok = size(si.IOData.Output.DataItems)
+			}
+			if !ok {
+				continue
+			}
+		}
+		api, _ := gsdml.ParseUint32(cmp.Or(si.API, "0"))
+		c.IOLink = api == apiIOLink
+		out = append(out, c)
+	}
+	return out
+}
+
+// selectableSubmodules are the module's selectable submodules, for the configuration page.
+func selectableSubmodules(doc *gsdml.Document, moduleIdent uint32) []SubmoduleChoice {
+	var out []SubmoduleChoice
+	for _, c := range useable(doc, moduleIdent) {
+		out = append(out, c.SubmoduleChoice)
+	}
+	return out
 }
 
 // Catalog is a head module's identity, the modules it takes and its pluggable port submodules.
@@ -243,6 +357,7 @@ func catalog(doc *gsdml.Document, dap string) (*Catalog, error) {
 	seen := map[string]int{}
 	for i, mod := range m.Catalog {
 		e := Module{Name: mod.Name, Ident: mod.IdentNumber, Info: mod.Info}
+		e.Submodules = selectableSubmodules(doc, mod.IdentNumber)
 		for _, s := range mod.Submodules {
 			e.In += int(s.InputLen)
 			e.Out += int(s.OutputLen)
@@ -438,6 +553,192 @@ func plugView(doc *gsdml.Document, slot uint16, mod model.Module, items map[[2]u
 	return v
 }
 
+// plugSelectableSubmodules plugs a module's selectable submodules: those the file fixes, those the
+// configuration selects by "slot.subslot" (an item ID; "" leaves the subslot empty), and in a subslot
+// the configuration does not name, the one the file uses there by default.
+func plugSelectableSubmodules(doc *gsdml.Document, slot uint16, mod *model.Module, selected map[string]string, items map[[2]uint32]ioItems, recs map[[2]uint32][]*gsdml.ParameterRecordDataItem) error {
+	choices := useable(doc, mod.IdentNumber)
+	if len(choices) == 0 {
+		if len(selected) != 0 {
+			return fmt.Errorf("slot %d: module %q has no selectable submodules", slot, mod.Name)
+		}
+		return nil
+	}
+	want, named := map[uint16]string{}, map[uint16]bool{}
+	for position, id := range selected {
+		parts := strings.Split(position, ".")
+		sub, err := strconv.ParseUint(parts[len(parts)-1], 10, 16)
+		if len(parts) != 2 || parts[0] != strconv.Itoa(int(slot)) || err != nil || sub == 0 {
+			return fmt.Errorf("submodule %q: invalid slot.subslot", position)
+		}
+		want[uint16(sub)], named[uint16(sub)] = id, true
+	}
+	subslots := func(list string) []uint16 {
+		vals, _ := gsdml.ParseValueList(list, 0x8000)
+		var out []uint16
+		for _, v := range vals {
+			if v >= 1 && v <= 0x7FFF {
+				out = append(out, uint16(v))
+			}
+		}
+		return out
+	}
+	for _, c := range choices {
+		for _, sub := range subslots(c.Fixed) {
+			if named[sub] && want[sub] != c.ID {
+				return fmt.Errorf("submodule %d.%d: the file fixes %q there", slot, sub, c.Name)
+			}
+			want[sub], named[sub] = c.ID, true
+		}
+	}
+	for _, c := range choices {
+		for _, sub := range subslots(c.Used) {
+			if !named[sub] {
+				want[sub], named[sub] = c.ID, true
+			}
+		}
+	}
+	mod.Submodules = slices.Clone(mod.Submodules) // (the catalog's module is shared by every slot it is plugged in)
+	for sub, id := range want {
+		if id == "" {
+			continue
+		}
+		if _, ok := mod.Submodule(sub); ok {
+			return fmt.Errorf("submodule %d.%d: the module has a submodule of its own there", slot, sub)
+		}
+		var c *subChoice
+		for i := range choices {
+			if choices[i].ID == id && inValueList(choices[i].Subslots, int(sub)) {
+				c = &choices[i]
+				break
+			}
+		}
+		if c == nil {
+			return fmt.Errorf("submodule %d.%d: %q may not go there", slot, sub, id)
+		}
+		ident, err := gsdml.ParseUint32(c.item.SubmoduleIdentNumber)
+		if err != nil {
+			return fmt.Errorf("submodule %q: ident %q", id, c.item.SubmoduleIdentNumber)
+		}
+		api, _ := gsdml.ParseUint32(cmp.Or(c.item.API, "0"))
+		sm := model.Submodule{Name: c.Name, IdentNumber: ident, API: api, Subslot: sub, InputLen: uint16(c.In), OutputLen: uint16(c.Out)}
+		var it ioItems
+		if c.item.IOData != nil {
+			if c.item.IOData.Input != nil {
+				it.in = c.item.IOData.Input.DataItems
+			}
+			if c.item.IOData.Output != nil {
+				it.out = c.item.IOData.Output.DataItems
+			}
+		}
+		if c.item.RecordDataList != nil {
+			defs := c.item.RecordDataList.ParameterRecordDataItems
+			if sm.Records, err = records(defs); err != nil {
+				return fmt.Errorf("submodule %q: %w", id, err)
+			}
+			recs[[2]uint32{mod.IdentNumber, ident}] = defs
+		}
+		mod.Submodules = append(mod.Submodules, sm)
+		items[[2]uint32{mod.IdentNumber, ident}] = it
+	}
+	sort.Slice(mod.Submodules, func(i, j int) bool { return mod.Submodules[i].Subslot < mod.Submodules[j].Subslot })
+	return nil
+}
+
+// records are a submodule's parameter records as its file describes them, with their defaults
+// (Consts, then the Refs' default values: as go-profinet's model takes them for the submodules it
+// converts itself). A record outside the user range and the profiles' (0xB000..0xBFFF) is left out.
+func records(defs []*gsdml.ParameterRecordDataItem) ([]model.Record, error) {
+	var out []model.Record
+	for _, def := range defs {
+		idx, err := gsdml.ParseUint16(def.Index)
+		if err != nil {
+			return nil, fmt.Errorf("record index %q", def.Index)
+		}
+		if idx > 0x7FFF && (idx < 0xB000 || idx > 0xBFFF) {
+			continue
+		}
+		n, err := gsdml.ParseUint32(def.Length)
+		if err != nil || n > 0xFFFF {
+			return nil, fmt.Errorf("record %d: length %q", idx, def.Length)
+		}
+		r := model.Record{Index: pnio.Index(idx), Length: uint16(n), Default: make([]byte, n)}
+		for _, k := range def.Consts {
+			off, _ := strconv.Atoi(cmp.Or(k.ByteOffset, "0"))
+			var data []byte
+			for _, f := range strings.FieldsFunc(k.Data, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' || r == '\n' }) {
+				v, err := strconv.ParseUint(f, 0, 8)
+				if err != nil {
+					return nil, fmt.Errorf("record %d: Const %q", idx, k.Data)
+				}
+				data = append(data, byte(v))
+			}
+			if off < 0 || off+len(data) > len(r.Default) {
+				return nil, fmt.Errorf("record %d: Const beyond the record", idx)
+			}
+			copy(r.Default[off:], data)
+		}
+		for _, ref := range def.Refs {
+			setRefDefault(ref, r.Default)
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+// setRefDefault writes a Ref's default value into a record (big-endian; bits as refValue reads
+// them). A default it cannot write is left as the Consts have it.
+func setRefDefault(r *gsdml.Ref, b []byte) {
+	v, err := strconv.ParseInt(strings.TrimSpace(r.DefaultValue), 0, 64)
+	off, oerr := strconv.Atoi(r.ByteOffset)
+	if err != nil || oerr != nil || off < 0 {
+		return
+	}
+	bit, _ := strconv.Atoi(cmp.Or(r.BitOffset, "0"))
+	switch r.DataType {
+	case "Bit", "BitArea":
+		n := 1
+		if r.DataType == "BitArea" {
+			n, _ = strconv.Atoi(cmp.Or(r.BitLength, "1"))
+		}
+		if n < 1 || bit < 0 || bit+n > 16 {
+			return
+		}
+		width := 1
+		if bit+n > 8 {
+			width = 2
+		}
+		if off+width > len(b) {
+			return
+		}
+		var w uint32
+		if width == 1 {
+			w = uint32(b[off])
+		} else {
+			w = uint32(binary.BigEndian.Uint16(b[off:]))
+		}
+		mask := uint32(1<<n-1) << bit
+		w = w&^mask | uint32(v)<<bit&mask
+		if width == 1 {
+			b[off] = byte(w)
+		} else {
+			binary.BigEndian.PutUint16(b[off:], uint16(w))
+		}
+	case "Unsigned8", "Integer8":
+		if off < len(b) {
+			b[off] = byte(v)
+		}
+	case "Unsigned16", "Integer16":
+		if off+2 <= len(b) {
+			binary.BigEndian.PutUint16(b[off:], uint16(v))
+		}
+	case "Unsigned32", "Integer32":
+		if off+4 <= len(b) {
+			binary.BigEndian.PutUint32(b[off:], uint32(v))
+		}
+	}
+}
+
 func hasIO(v View) bool {
 	for _, s := range v.Subs {
 		if s.In > 0 || s.Out > 0 {
@@ -458,32 +759,39 @@ type built struct {
 
 // build makes a station's device model from its configuration, and the views of its slots.
 func build(sc StationConfig) (*built, error) {
+	stationKey := cmp.Or(sc.key, sc.Name) // (in errors: as the rig keys it)
+	wrap := func(err error) error {
+		if stationKey == "" { // (the command line's listing)
+			return err
+		}
+		return fmt.Errorf("station %q: %w", stationKey, err)
+	}
 	doc, err := parseFile(sc.GSDML)
 	if err != nil {
-		return nil, err
+		return nil, wrap(err)
 	}
 	m, err := gsdml.ToModel(doc, sc.DAP)
 	if err != nil {
-		return nil, err
+		return nil, wrap(err)
 	}
 	d, err := dapItem(doc, sc.DAP)
 	if err != nil {
-		return nil, err
+		return nil, wrap(err)
 	}
 	if err := plugPorts(&m.DAP, ports(doc, d), sc.Ports); err != nil {
-		return nil, fmt.Errorf("station %q: %w", sc.Name, err)
+		return nil, wrap(err)
 	}
 	items, recs := dataItems(doc), recordDefs(doc)
 	defs := map[string][]*gsdml.ParameterRecordDataItem{}
 	refs, err := catalogRefs(d, m)
 	if err != nil {
-		return nil, err
+		return nil, wrap(err)
 	}
 	plugged, fixedBy := map[int]string{}, map[int]string{}
 	for k, name := range sc.Slots {
 		n, err := strconv.Atoi(k)
 		if err != nil || n < 1 || n > 0x7FFF || strconv.Itoa(n) != k {
-			return nil, fmt.Errorf("station %q: slot %q is no slot number (1..32767)", sc.Name, k)
+			return nil, wrap(fmt.Errorf("slot %q is no slot number (1..32767)", k))
 		}
 		plugged[n] = name
 	}
@@ -495,7 +803,7 @@ func build(sc StationConfig) (*built, error) {
 		}
 		vals, err := gsdml.ParseValueList(r.FixedInSlots, 0x8000)
 		if err != nil {
-			return nil, fmt.Errorf("%s: fixed slots %q: %w", d.ID, r.FixedInSlots, err)
+			return nil, wrap(fmt.Errorf("%s: fixed slots %q: %w", d.ID, r.FixedInSlots, err))
 		}
 		for _, v := range vals {
 			s := int(v)
@@ -504,14 +812,14 @@ func build(sc StationConfig) (*built, error) {
 			}
 			want := m.Catalog[j].Name
 			if other, ok := fixedBy[s]; ok && other != want {
-				return nil, fmt.Errorf("%s: the file fixes both %q and %q in slot %d", d.ID, other, want, s)
+				return nil, wrap(fmt.Errorf("%s: the file fixes both %q and %q in slot %d", d.ID, other, want, s))
 			}
 			fixedBy[s] = want
 		}
 	}
 	for s, want := range fixedBy {
 		if name, ok := plugged[s]; ok && name != want {
-			return nil, fmt.Errorf("station %q: slot %d: the configuration puts %q there, the file fixes %q there", sc.Name, s, name, want)
+			return nil, wrap(fmt.Errorf("slot %d: the configuration puts %q there, the file fixes %q there", s, name, want))
 		}
 		plugged[s] = want
 	}
@@ -524,6 +832,7 @@ func build(sc StationConfig) (*built, error) {
 	sort.Ints(slots)
 	m.Slots = nil
 	var views []View
+	usedSubmodules := map[string]bool{}
 	for _, s := range slots {
 		name := plugged[s]
 		i, named := -1, false
@@ -539,15 +848,30 @@ func build(sc StationConfig) (*built, error) {
 		}
 		switch {
 		case physical && fixedBy[s] == "" && !inValueList(d.PhysicalSlots, s): // (a slot the file fixes is the file's affair)
-			return nil, fmt.Errorf("station %q: %s has no slot %d (its slots: %s)", sc.Name, d.ID, s, d.PhysicalSlots)
+			return nil, wrap(fmt.Errorf("%s has no slot %d (its slots: %s)", d.ID, s, d.PhysicalSlots))
 		case !named:
-			return nil, fmt.Errorf("station %q, slot %d: no module %q for %s", sc.Name, s, name, m.Identity.TypeOfStation)
+			return nil, wrap(fmt.Errorf("slot %d: no module %q for %s", s, name, m.Identity.TypeOfStation))
 		case i < 0:
-			return nil, fmt.Errorf("station %q: module %q may not go into slot %d (the file allows it in %s)", sc.Name, name, s, allowedSlots(refs, m.Catalog, name))
+			return nil, wrap(fmt.Errorf("module %q may not go into slot %d (the file allows it in %s)", name, s, allowedSlots(refs, m.Catalog, name)))
 		}
 		mod := m.Catalog[i]
+		chosen := map[string]string{}
+		for position, id := range sc.Submodules {
+			if strings.HasPrefix(position, strconv.Itoa(s)+".") {
+				chosen[position] = id
+				usedSubmodules[position] = true
+			}
+		}
+		if err := plugSelectableSubmodules(doc, uint16(s), &mod, chosen, items, recs); err != nil {
+			return nil, wrap(err)
+		}
 		m.Slots = append(m.Slots, model.Slot{Number: uint16(s), Module: mod})
 		views = append(views, plugView(doc, uint16(s), mod, items, recs, defs))
+	}
+	for position := range sc.Submodules {
+		if !usedSubmodules[position] {
+			return nil, wrap(fmt.Errorf("submodule %q has no plugged slot", position))
+		}
 	}
 	// The head module is slot 0: its parameter records and, when it has IO data, its channels.
 	d0 := dapSubmodules(d)
@@ -562,7 +886,7 @@ func build(sc StationConfig) (*built, error) {
 		views = append([]View{v}, views...)
 	}
 	if err := m.Validate(); err != nil {
-		return nil, fmt.Errorf("station %q: %w", sc.Name, err)
+		return nil, wrap(err)
 	}
 	return &built{m: m, views: views, doc: doc, defs: defs}, nil
 }

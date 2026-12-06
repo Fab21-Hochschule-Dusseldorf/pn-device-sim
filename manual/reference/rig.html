@@ -618,6 +618,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../how-to/iolink.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Simulate IO-Link devices
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../how-to/connection-losses.html" class="md-nav__link">
         
   
@@ -838,6 +866,17 @@
     <span class="md-ellipsis">
       
         Station
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#io-link-ports" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        IO-Link ports
       
     </span>
   </a>
@@ -1258,6 +1297,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#io-link-ports" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        IO-Link ports
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#channels" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1318,6 +1368,10 @@
 <td><code>stations</code></td>
 <td>the stations</td>
 </tr>
+<tr>
+<td><code>ioLinkPorts</code></td>
+<td>the simulated IO-Link devices on the stations' master ports, see below; the master is a station of the rig, from its vendor's GSDML file (a rig with ports and no station does not run)</td>
+</tr>
 </tbody>
 </table>
 <h2 id="station">Station<a class="headerlink" href="#station" title="Permanent link">&para;</a></h2>
@@ -1358,12 +1412,60 @@
 <td>a head module's pluggable port submodules by subslot, for example <code>{"32769": "PORT ID"}</code>; default the file's choice; <code>""</code> leaves the subslot empty</td>
 </tr>
 <tr>
+<td><code>submodules</code></td>
+<td>a module's selectable submodules (its file's UseableSubmodules) by <code>"slot.subslot"</code>, by their IDs, for example <code>{"1.2": "PORT_4I"}</code>; default the file's choice (the ones it fixes or uses there); <code>""</code> leaves the subslot empty. An IO-Link port's is chosen to fit its device unless named</td>
+</tr>
+<tr>
 <td><code>channels</code></td>
 <td>scaling overrides by channel ID, see below</td>
 </tr>
 <tr>
 <td><code>fullScale</code></td>
 <td>the raw value at the end of a module's nominal range, by slot, for example <code>{"3": 30000}</code>; default 27648. A channel's own scaling in <code>channels</code> wins</td>
+</tr>
+</tbody>
+</table>
+<h2 id="io-link-ports">IO-Link ports<a class="headerlink" href="#io-link-ports" title="Permanent link">&para;</a></h2>
+<p>A simulated IO-Link device on a master's port (see <a href="../how-to/iolink.html">Simulate IO-Link devices</a>):</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>port</code></td>
+<td>the port number, 1..255</td>
+</tr>
+<tr>
+<td><code>iodd</code></td>
+<td>the device's IODD (XML, or the manufacturer's zip), relative to the rig file's folder: it gives the device's identity, process data and channels</td>
+</tr>
+<tr>
+<td><code>station</code></td>
+<td>the master's station name; may be left out with one station</td>
+</tr>
+<tr>
+<td><code>slot</code>, <code>subslot</code></td>
+<td>where the port's submodule is; default subslot port+1 of the station's IO-Link module</td>
+</tr>
+<tr>
+<td><code>variant</code></td>
+<td>the IODD's process data layout (its ProcessData ID); default its first</td>
+</tr>
+<tr>
+<td><code>name</code></td>
+<td>a name for the device; default the IODD's</td>
+</tr>
+<tr>
+<td><code>vendorId</code>, <code>deviceId</code>, <code>pdInBits</code>, <code>pdOutBits</code>, <code>channels</code></td>
+<td>the device without an IODD (as an IODD tool writes them): its identity, process data bits each way, and its channels (<code>id</code>, <code>name</code>, <code>dir</code> <code>in</code> or <code>out</code>, <code>bitOffset</code> from the last byte's least significant bit, <code>bitLength</code>, <code>signed</code> (true: a two's complement integer), <code>type</code> <code>bool</code>, <code>uint</code>, <code>int</code> or <code>float32</code>, <code>scale</code>, <code>offset</code>, <code>unit</code>)</td>
+</tr>
+<tr>
+<td><code>format</code></td>
+<td><code>pqi</code>: the data then the PQI byte, also for a submodule outside the IO-Link profile (one in it, API 0x4E01, has it anyway)</td>
 </tr>
 </tbody>
 </table>

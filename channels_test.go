@@ -245,10 +245,17 @@ func TestTimingAndMeasure(t *testing.T) {
 	if tm == nil || tm.CycleMs != 4 || tm.DataHoldMs != 12 {
 		t.Fatalf("timing %+v", tm)
 	}
-	if m, bad := measure(pnio.AbortConsumerDHT, tm); !bad || !strings.Contains(m, "= 12 ms") {
-		t.Fatalf("data hold: %v %q", bad, m)
+	if m, bad := measure(pnio.AbortConsumerDHT, tm, &gapsMs{PLC: 11.5}); !bad || !strings.Contains(m, "= 12 ms") {
+		t.Fatalf("data hold, late outputs: %v %q", bad, m)
 	}
-	if _, bad := measure(pnio.AbortUser, tm); bad {
+	// outputs in time until then: a stopped PLC (a download, a cut network) or a single stall
+	if m, bad := measure(pnio.AbortConsumerDHT, tm, &gapsMs{PLC: 4.2}); !bad || !strings.Contains(m, "stopped") || !strings.Contains(m, "stalled once") {
+		t.Fatalf("data hold, outputs stopped: %v %q", bad, m)
+	}
+	if m, _ := measure(pnio.AbortConsumerDHT, tm, nil); !strings.Contains(m, "raise") {
+		t.Fatalf("data hold, no gaps measured: %q", m)
+	}
+	if _, bad := measure(pnio.AbortUser, tm, nil); bad {
 		t.Fatal("a PLC's own abort is no loss")
 	}
 	if timingOf(device.ARInfo{}) != nil {

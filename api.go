@@ -98,6 +98,60 @@ func (a *api) routes() *http.ServeMux {
 		writeJSON(w, c)
 	})
 	mux.HandleFunc("GET /api/stations", a.listStations)
+	mux.HandleFunc("GET /api/iolink/ports", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, a.r.iolinkStates()) })
+	mux.HandleFunc("GET /api/iodd", a.listIODD)
+	mux.HandleFunc("POST /api/iodd", a.uploadIODD)
+	mux.HandleFunc("GET /api/iolink/ports/{station}/{port}", func(w http.ResponseWriter, q *http.Request) {
+		p, err := a.r.iolinkPort(q.PathValue("station"), q.PathValue("port"))
+		if err != nil {
+			fail(w, http.StatusNotFound, err)
+			return
+		}
+		writeJSON(w, p.state())
+	})
+	mux.HandleFunc("GET /api/iolink/ports/{station}/{port}/plcopen.xml", func(w http.ResponseWriter, q *http.Request) {
+		p, err := a.r.iolinkPort(q.PathValue("station"), q.PathValue("port"))
+		if err != nil {
+			fail(w, http.StatusNotFound, err)
+			return
+		}
+		data, name, err := plcopenPort(p.cfg, p.pqi, p.inLen, p.outLen)
+		if err != nil {
+			fail(w, http.StatusBadRequest, err)
+			return
+		}
+		w.Header().Set("Content-Type", "application/xml; charset=utf-8")
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s.xml"`, name))
+		_, _ = w.Write(data)
+	})
+	mux.HandleFunc("POST /api/iolink/ports/{station}/{port}/device", func(w http.ResponseWriter, q *http.Request) {
+		var u IOLinkDeviceUpdate
+		dec := json.NewDecoder(http.MaxBytesReader(w, q.Body, 1<<16))
+		dec.DisallowUnknownFields()
+		err := dec.Decode(&u)
+		if err == nil {
+			var extra any
+			if next := dec.Decode(&extra); next != io.EOF {
+				if next == nil {
+					err = errors.New("one JSON object expected")
+				} else {
+					err = next
+				}
+			}
+		}
+		if err == nil {
+			err = a.r.updateIOLinkPort(q.PathValue("station"), q.PathValue("port"), u)
+		}
+		if err != nil {
+			code := http.StatusBadRequest
+			if errors.Is(err, errNoIOLinkPort) {
+				code = http.StatusNotFound
+			}
+			fail(w, code, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
 	mux.HandleFunc("GET /api/stations/{name}/state", func(w http.ResponseWriter, q *http.Request) {
 		if s := a.running(w, q); s != nil {
 			writeJSON(w, s.state())
@@ -250,11 +304,17 @@ func (a *api) saveConfig(w http.ResponseWriter, q *http.Request) {
 	}
 	c := a.r.cfg
 	moved := old == "" || filepath.Dir(path) != filepath.Dir(old)
-	if moved { // (the GSDML paths keep naming the same files from the new folder)
+	if moved { // (the GSDML and IODD paths keep naming the same files from the new folder)
 		c.Stations = append([]StationConfig(nil), c.Stations...)
 		for i := range c.Stations {
 			if abs := a.r.resolve(c.Stations[i].GSDML); abs != "" {
 				c.Stations[i].GSDML = relIfInside(filepath.Dir(path), abs)
+			}
+		}
+		c.IOLinkPorts = append([]IOLinkPortConfig(nil), c.IOLinkPorts...)
+		for i := range c.IOLinkPorts {
+			if abs := a.r.resolve(c.IOLinkPorts[i].IODD); abs != "" {
+				c.IOLinkPorts[i].IODD = relIfInside(filepath.Dir(path), abs)
 			}
 		}
 	}
@@ -281,7 +341,7 @@ func (a *api) saveConfig(w http.ResponseWriter, q *http.Request) {
 // configuration would name them (relative to its folder when inside it).
 func (a *api) listGSDML(w http.ResponseWriter, _ *http.Request) {
 	seen := map[string]bool{}
-	var out []string
+	out := []string{} // (a list, not null, when there is none)
 	add := func(p string) {
 		if p != "" && !seen[p] {
 			seen[p] = true
@@ -290,7 +350,9 @@ func (a *api) listGSDML(w http.ResponseWriter, _ *http.Request) {
 	}
 	a.r.mu.Lock()
 	for _, s := range a.r.cfg.Stations {
-		add(s.GSDML)
+		if s.GSDML != removedMaster { // (no file)
+			add(s.GSDML)
+		}
 	}
 	dir := ""
 	if p := a.r.getPath(); p != "" {
@@ -378,6 +440,103 @@ func (a *api) uploadGSDML(w http.ResponseWriter, q *http.Request) {
 	writeJSON(w, map[string]any{"saved": saved})
 }
 
+// ioddLib is the folder uploaded IODDs go to: an iodd folder beside the GSDML library
+// (inside a library folder given with -gsdml, which may be any folder; else beside it)
+func (a *api) ioddLib() string {
+	a.mu.Lock()
+	fixed := a.libraryFixed
+	a.mu.Unlock()
+	if fixed {
+		return filepath.Join(a.lib(), "iodd")
+	}
+	return filepath.Join(filepath.Dir(a.lib()), "iodd")
+}
+
+// IODDFile is an IODD of the library or the rig, with what pn-device-sim takes from it.
+type IODDFile struct {
+	Path  string `json:"path"` // relative to the rig's folder when inside it
+	Error string `json:"error,omitempty"`
+	*IODD
+}
+
+// listIODD lists the IODDs the rig names and those of the library, each with its identity and
+// process data (or why it cannot be read).
+func (a *api) listIODD(w http.ResponseWriter, _ *http.Request) {
+	seen := map[string]bool{}
+	out := []IODDFile{}
+	add := func(p string) {
+		if p == "" || seen[p] {
+			return
+		}
+		seen[p] = true
+		f := IODDFile{Path: p}
+		d, err := readIODD(a.r.resolve(p))
+		if err != nil {
+			f.Error = err.Error()
+		}
+		f.IODD = d
+		out = append(out, f)
+	}
+	a.r.mu.Lock()
+	var named []string // (read after the lock: a vendor's zip takes a while)
+	for _, p := range a.r.cfg.IOLinkPorts {
+		named = append(named, p.IODD)
+	}
+	dir := ""
+	if p := a.r.getPath(); p != "" {
+		dir = filepath.Dir(p)
+	}
+	a.r.mu.Unlock()
+	for _, p := range named {
+		add(p)
+	}
+	entries, _ := os.ReadDir(a.ioddLib())
+	for _, e := range entries {
+		if ext := strings.ToLower(filepath.Ext(e.Name())); e.IsDir() || ext != ".xml" && ext != ".zip" {
+			continue
+		}
+		f := filepath.Join(a.ioddLib(), e.Name())
+		if dir != "" {
+			f = relIfInside(dir, f)
+		}
+		add(f)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
+	writeJSON(w, out)
+}
+
+// uploadIODD stores an IODD (?name=...xml or a vendor's .zip, the body) in the IODD library, once
+// it reads as one.
+func (a *api) uploadIODD(w http.ResponseWriter, q *http.Request) {
+	name := filepath.Base(q.URL.Query().Get("name"))
+	body, err := io.ReadAll(http.MaxBytesReader(w, q.Body, 64<<20))
+	if err == nil {
+		if ext := strings.ToLower(filepath.Ext(name)); ext != ".xml" && ext != ".zip" {
+			err = fmt.Errorf("%q: an IODD (.xml) or a vendor's zip of one is expected", name)
+		}
+	}
+	var d *IODD
+	if err == nil {
+		d, err = parseIODD(body, name)
+	}
+	if err == nil {
+		err = os.MkdirAll(a.ioddLib(), 0o755)
+	}
+	if err != nil {
+		fail(w, http.StatusBadRequest, fmt.Errorf("IODD %s: %w", name, err))
+		return
+	}
+	p := filepath.Join(a.ioddLib(), name)
+	if err := os.WriteFile(p, body, 0o644); err != nil {
+		fail(w, http.StatusInternalServerError, err)
+		return
+	}
+	if rig := a.r.getPath(); rig != "" { // (as the list names it)
+		p = relIfInside(filepath.Dir(rig), p)
+	}
+	writeJSON(w, IODDFile{Path: p, IODD: d})
+}
+
 // StationInfo is a running station as the API describes it: its identity and its plugged slots.
 type StationInfo struct {
 	Name    string `json:"name"`
@@ -441,6 +600,10 @@ func (a *api) setInputs(w http.ResponseWriter, q *http.Request) {
 		if err != nil {
 			break
 		}
+		if s.isIOLinkSlot(in.Slot, in.Subslot) {
+			err = fmt.Errorf("slot %d.%d belongs to an IO-Link device: use /api/iolink/ports", in.Slot, in.Subslot)
+			break
+		}
 		if in.Bit != nil {
 			ws = append(ws, bitAt(in.Slot, in.Subslot, in.Offset, in.Size, *in.Bit, in.On))
 			continue
@@ -482,10 +645,11 @@ func (a *api) events(w http.ResponseWriter, q *http.Request) {
 				sts[s.name] = s.state()
 			}
 			ev["stations"] = sts
+			ev["iolink"] = a.r.iolinkStates()
 			b, err := json.Marshal(ev)
 			if err != nil {
 				log.Printf("event stream: %v", err)
-				b, _ = json.Marshal(map[string]any{"gen": ev["gen"], "runs": ev["runs"], "error": "the state cannot be shown: " + err.Error(), "stations": map[string]State{}})
+				b, _ = json.Marshal(map[string]any{"gen": ev["gen"], "runs": ev["runs"], "error": "the state cannot be shown: " + err.Error(), "stations": map[string]State{}, "iolink": []IOLinkPortState{}})
 			}
 			if _, err := fmt.Fprintf(w, "data: %s\n\n", b); err != nil {
 				return

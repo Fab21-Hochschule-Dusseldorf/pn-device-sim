@@ -92,11 +92,14 @@ type loss struct {
 
 // measure is what helps against a connection's abnormal end; "" for an end that is normal (the
 // PLC released it, stopped or reconnected).
-func measure(r pnio.AbortReason, t *timing) (string, bool) {
+func measure(r pnio.AbortReason, t *timing, g *gapsMs) (string, bool) {
 	switch r {
 	case 0, pnio.AbortUser, pnio.AbortRerun, pnio.AbortDeactivated, pnio.AbortRemoved, pnio.AbortDCPNameChanged, pnio.AbortDCPReset:
 		return "", false
 	case pnio.AbortConsumerDHT:
+		if t != nil && g != nil && g.PLC > 0 && g.PLC < 0.75*t.DataHoldMs { // (they came in time until then: the gap that ended it is not among them)
+			return fmt.Sprintf("The PLC's outputs stayed away, after they had come in time (the longest gap until then %g ms, the data hold time %g ms). Either the PLC stopped sending (it was stopped or got a download, or the network was cut), or it stalled once (a busy PC, a virtual machine): then raise the reduction ratio or the watchdog factor in the PLC's configuration of this device.", g.PLC, t.DataHoldMs), true
+		}
 		now := ""
 		if t != nil {
 			now = fmt.Sprintf(" (now %g ms × %d = %g ms cycle, × %d = %g ms)", t.SendClockMs, t.ReductionRatio, t.CycleMs, t.DataHoldFactor, t.DataHoldMs)
@@ -127,17 +130,18 @@ type station struct {
 	port      *vport                     // its port on a real interface (nil: the demo network), which measures the gaps
 	keep      func(func(*StationConfig)) // writes a permanent DCP Set into the rig (nil: nowhere)
 
-	mu      sync.Mutex
-	in      map[string][]byte // by "slot.subslot"
-	out     map[string]output
-	records map[string]string // the parameter records the PLC wrote, hex by "slot.subslot.index"
-	conn    connection
-	frames  [2]uint16 // the connection's cyclic FrameIDs: the PLC's outputs, the station's inputs
-	lost    *loss     // the last abnormal end of the PLC's connection
-	notice  string    // what the station refused the PLC (an address it cannot take)
-	signal  time.Time // the last DCP Signal: a real device flashes its LEDs then
-	chans   []Channel // without values: they come from in and out
-	dirty   bool      // a record was written: the channels' ranges may have changed
+	mu          sync.Mutex
+	in          map[string][]byte // by "slot.subslot"
+	iolinkSlots map[string]bool   // inputs owned by simulated IO-Link devices
+	out         map[string]output
+	records     map[string]string // the parameter records the PLC wrote, hex by "slot.subslot.index"
+	conn        connection
+	frames      [2]uint16 // the connection's cyclic FrameIDs: the PLC's outputs, the station's inputs
+	lost        *loss     // the last abnormal end of the PLC's connection
+	notice      string    // what the station refused the PLC (an address it cannot take)
+	signal      time.Time // the last DCP Signal: a real device flashes its LEDs then
+	chans       []Channel // without values: they come from in and out
+	dirty       bool      // a record was written: the channels' ranges may have changed
 
 	relayoutMu sync.Mutex // one relayout at a time, so that the last one stored is the newest
 	diagMu     sync.Mutex // one fault raised or cleared at a time
@@ -170,7 +174,7 @@ func (h handler) StateChanged(ar device.ARInfo, from, to device.ARState) {
 		}
 		h.s.conn.CycleMs = float64(ar.CycleNanos) / 1e6
 		h.s.conn.Timing = timingOf(ar)
-	} else if m, bad := measure(ar.CloseReason, timingOf(ar)); bad && from != device.ARStateNone {
+	} else if m, bad := measure(ar.CloseReason, timingOf(ar), h.s.gapsLocked()); bad && from != device.ARStateNone {
 		l := loss{At: time.Now(), Reason: ar.CloseReason.String(), Measure: m, Count: 1, Gaps: h.s.gapsLocked()}
 		l.First = l.At
 		if h.s.lost != nil {
@@ -312,6 +316,9 @@ func start(ctx context.Context, sc StationConfig, mux *l2.Mux, lp device.ListenP
 	s.relayout()
 	s.dev, err = device.New(device.Config{
 		Model: m, Mux: mux, StationName: sc.Name, IP: ip, ListenPacket: lp, Handler: handler{s: s},
+		// the data hold time from the PLC's first output frame: a soft PLC, its application
+		// just started, sends its first outputs well after the connection is up
+		HoldFromFirstFrame: true,
 		// a PLC may connect with an AR of a system redundant set (IOCARSR with an SRInfoBlock) even
 		// to a single device: one did to a remote I/O head of a second manufacturer
 		SystemRedundancy: &device.SRConfig{},
@@ -599,6 +606,8 @@ func (s *station) setChannels(values map[string]Value) error {
 			return fmt.Errorf("station %q has no channel %q", s.name, id)
 		case c.Dir != "in":
 			return fmt.Errorf("channel %s is an output: the PLC sets it", id)
+		case s.isIOLinkSlot(c.Slot, c.Subslot):
+			return fmt.Errorf("channel %s belongs to an IO-Link device: use /api/iolink/ports", id)
 		case c.Kind == "digital":
 			if v.On == nil {
 				return fmt.Errorf("channel %s is digital: set it with on", id)
@@ -617,6 +626,12 @@ func (s *station) setChannels(values map[string]Value) error {
 		writes = append(writes, bytesAt(c.Slot, c.Subslot, c.Offset, b))
 	}
 	return s.apply(writes...)
+}
+
+func (s *station) isIOLinkSlot(slot, subslot uint16) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.iolinkSlots[key(slot, subslot)]
 }
 
 func unixMilli(t time.Time) int64 {

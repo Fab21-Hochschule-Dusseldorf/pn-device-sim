@@ -19,10 +19,14 @@ import (
 	"github.com/otfabric/go-profinet/pnio"
 )
 
+// testVendorID is the tests' vendor ID: no manufacturer's in PI's table (pn-device-sim ships no
+// device description, and its tests' files claim no one's ID).
+const testVendorID = 0xFFFE
+
 // A GSDML file of a remote I/O station with four module types, none plugged, its channels described
 // as vendors do: digital ones as bytes used as bits, analog ones as a 16-bit integer each.
 func vendorFile(t *testing.T, dir string) string {
-	return writeDoc(t, remoteIODoc(t, model.Identity{VendorID: 0xF000, DeviceID: 0x0042, VendorName: "Test", TypeOfStation: "Test remote IO", OrderID: "T-1", HardwareRevision: 1,
+	return writeDoc(t, remoteIODoc(t, model.Identity{VendorID: testVendorID, DeviceID: 0x0042, VendorName: "Test", TypeOfStation: "Test remote IO", OrderID: "T-1", HardwareRevision: 1,
 		SoftwareRevision: pnio.SoftwareRevision{Prefix: 'V', FunctionalEnhance: 1}}), filepath.Join(dir, "GSDML-test.xml"))
 }
 

@@ -1,5 +1,7 @@
 module github.com/Fab21-Hochschule-Dusseldorf/pn-device-sim
 
+replace github.com/otfabric/go-profinet => github.com/Fab21-Hochschule-Dusseldorf/go-profinet v0.21.1-pnsim.2
+
 go 1.26
 
 require (
