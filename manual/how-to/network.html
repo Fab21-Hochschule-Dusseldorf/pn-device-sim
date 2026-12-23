@@ -1369,6 +1369,16 @@ installs (no virtual machine needs to run): put the PLC's PROFINET interface and
 on that adapter, and the station's address in the adapter's subnet. In a virtual machine, its network
 card may do this already.</p>
 </div>
+<div class="admonition note">
+<p class="admonition-title">A PLC in a virtual machine, the station on its host</p>
+<p>A virtual machine's shared network (NAT) delivers the frames the virtual machine sends to
+its host only when they are addressed to the host's own MAC address. A station with an
+address of its own (<code>dcp</code> or an address) then answers the PLC's search (DCP), but the PLC
+cannot connect to it afterwards. Run the station on the host's interface to that network
+(<code>bridge100</code> on macOS, for example) without an address of its own: it uses the interface's
+MAC and IP address, and the PLC reaches it. Only one station on an interface can go without
+an address of its own.</p>
+</div>
 <p>If the interface goes away under the stations (an adapter reset, a driver restart, the computer
 waking up), the page says so, and the stations start again as soon as the interface is back.</p>
 <div class="admonition warning">

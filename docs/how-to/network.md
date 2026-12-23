@@ -67,6 +67,15 @@ such frames, so no adapter setting needs changing.
     on that adapter, and the station's address in the adapter's subnet. In a virtual machine, its network
     card may do this already.
 
+!!! note "A PLC in a virtual machine, the station on its host"
+    A virtual machine's shared network (NAT) delivers the frames the virtual machine sends to
+    its host only when they are addressed to the host's own MAC address. A station with an
+    address of its own (`dcp` or an address) then answers the PLC's search (DCP), but the PLC
+    cannot connect to it afterwards. Run the station on the host's interface to that network
+    (`bridge100` on macOS, for example) without an address of its own: it uses the interface's
+    MAC and IP address, and the PLC reaches it. Only one station on an interface can go without
+    an address of its own.
+
 If the interface goes away under the stations (an adapter reset, a driver restart, the computer
 waking up), the page says so, and the stations start again as soon as the interface is back.
 
